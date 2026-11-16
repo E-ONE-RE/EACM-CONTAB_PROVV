@@ -1,12 +1,15 @@
 CLASS lhc_I_CONTMDE DEFINITION INHERITING FROM cl_abap_behavior_handler.
   PRIVATE SECTION.
     METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
-      IMPORTING REQUEST requested_authorizations FOR /eacm/i_contmde RESULT result.
+      IMPORTING REQUEST requested_authorizations FOR ContMde RESULT result.
 
     METHODS postmde FOR MODIFY
-      IMPORTING keys FOR ACTION /eacm/i_contmde~postmde RESULT result.
-ENDCLASS.
+      IMPORTING keys FOR ACTION ContMde~postmde RESULT result.
 
+    METHODS GetDefaultsForMde FOR READ
+      IMPORTING keys FOR FUNCTION ContMde~GetDefaultsForMde
+      RESULT result.
+ENDCLASS.
 
 CLASS lhc_I_CONTMDE IMPLEMENTATION.
 
@@ -14,11 +17,24 @@ CLASS lhc_I_CONTMDE IMPLEMENTATION.
   ENDMETHOD.
 
 
+  METHOD GetDefaultsForMde.
+    LOOP AT keys INTO DATA(key).
+      APPEND VALUE #(
+        %cid = key-%cid
+        %param = VALUE #(
+          TestRun             = abap_true
+          TestWithJob         = abap_false
+          UseDocumentDateRate = abap_false
+        )
+      ) TO result.
+    ENDLOOP.
+  ENDMETHOD.
   METHOD postmde.
     DATA(lo_posting) = NEW /eacm/cl_mde_posting( ).
     DATA lv_enqueued_total TYPE i.
 
     /eacm/cl_mde_posting_request=>clear_pending( ).
+    /eacm/cl_mde_test_request=>clear_pending( ).
 
     LOOP AT keys ASSIGNING FIELD-SYMBOL(<key>).
       DATA(ls_selection) = VALUE /eacm/cl_mde_posting=>ty_selection(
@@ -82,7 +98,7 @@ CLASS lhc_I_CONTMDE IMPLEMENTATION.
               %cid = <key>-%cid
               %msg = new_message_with_text(
                 severity = if_abap_behv_message=>severity-information
-                text     = lv_queue_message ) ) TO reported-/eacm/i_contmde.
+                text     = lv_queue_message ) ) TO reported-ContMde.
 
             APPEND VALUE #(
               %cid = <key>-%cid
@@ -95,12 +111,12 @@ CLASS lhc_I_CONTMDE IMPLEMENTATION.
                 WarningCount = 0 ) ) TO result.
 
           CATCH cx_root INTO DATA(lx_enqueue).
-            APPEND VALUE #( %cid = <key>-%cid ) TO failed-/eacm/i_contmde.
+            APPEND VALUE #( %cid = <key>-%cid ) TO failed-ContMde.
             APPEND VALUE #(
               %cid = <key>-%cid
               %msg = new_message_with_text(
                 severity = if_abap_behv_message=>severity-error
-                text     = lx_enqueue->get_text( ) ) ) TO reported-/eacm/i_contmde.
+                text     = lx_enqueue->get_text( ) ) ) TO reported-ContMde.
             APPEND VALUE #(
               %cid = <key>-%cid
               %param = VALUE #(
@@ -114,6 +130,33 @@ CLASS lhc_I_CONTMDE IMPLEMENTATION.
         CONTINUE.
       ENDIF.
 
+      IF <key>-%param-TestWithJob = abap_true.
+        TRY.
+            DATA(lv_test_uuid) = /eacm/cl_mde_test_request=>enqueue( ls_selection ).
+            DATA(lv_test_message) = |Test MDE accodato: { lv_test_uuid }. Il job verra pianificato al salvataggio. Conservare questo identificativo per consultare gli esiti.|.
+            APPEND VALUE #( %cid = <key>-%cid
+              %msg = new_message_with_text(
+                severity = if_abap_behv_message=>severity-information
+                text = lv_test_message ) ) TO reported-ContMde.
+            APPEND VALUE #( %cid = <key>-%cid
+              %param = VALUE #( Preview = abap_true MessageType = 'S'
+                MessageText = lv_test_message PostedRows = 0
+                ErrorCount = 0 WarningCount = 0 ) ) TO result.
+          CATCH cx_root INTO DATA(lx_test).
+            APPEND VALUE #( %cid = <key>-%cid ) TO failed-ContMde.
+            APPEND VALUE #( %cid = <key>-%cid
+              %msg = new_message_with_text(
+                severity = if_abap_behv_message=>severity-error
+                text = lx_test->get_text( ) ) ) TO reported-ContMde.
+            APPEND VALUE #( %cid = <key>-%cid
+              %param = VALUE #( Preview = abap_true MessageType = 'E'
+                MessageText = lx_test->get_text( ) PostedRows = 0
+                ErrorCount = 1 WarningCount = 0 ) ) TO result.
+        ENDTRY.
+        CONTINUE.
+      ENDIF.
+
+      "Test sincrono: mantiene messaggi e risultato del percorso originale.
       DATA lt_posting_result TYPE /eacm/cl_mde_posting=>tt_result.
       TRY.
           lt_posting_result = lo_posting->run( ls_selection ).
@@ -154,7 +197,7 @@ CLASS lhc_I_CONTMDE IMPLEMENTATION.
               WHEN 'W' THEN if_abap_behv_message=>severity-warning
               WHEN 'S' THEN if_abap_behv_message=>severity-success
               ELSE if_abap_behv_message=>severity-information )
-            text = ls_posting_message-message_text ) ) TO reported-/eacm/i_contmde.
+            text = ls_posting_message-message_text ) ) TO reported-ContMde.
       ENDLOOP.
 
       DATA(lv_message_text) = COND string(
@@ -167,7 +210,7 @@ CLASS lhc_I_CONTMDE IMPLEMENTATION.
         ELSE 'Contabilizzazione MDE completata.' ).
 
       IF lv_message_type = 'E'.
-        APPEND VALUE #( %cid = <key>-%cid ) TO failed-/eacm/i_contmde.
+        APPEND VALUE #( %cid = <key>-%cid ) TO failed-ContMde.
       ENDIF.
 
       APPEND VALUE #(
@@ -186,7 +229,7 @@ CLASS lhc_I_CONTMDE IMPLEMENTATION.
         %msg = new_message_with_text(
           severity = if_abap_behv_message=>severity-information
           text = |Application Job MDE pianificato tra 30 secondi al salvataggio. Richieste totali: { lv_enqueued_total }.| ) )
-        TO reported-/eacm/i_contmde.
+        TO reported-ContMde.
     ENDIF.
   ENDMETHOD.
 ENDCLASS.
@@ -211,12 +254,18 @@ CLASS lsc_I_CONTMDE IMPLEMENTATION.
 
   METHOD save.
     /eacm/cl_mde_posting_request=>save_pending( ).
+    /eacm/cl_mde_test_request=>save_pending( ).
   ENDMETHOD.
 
   METHOD cleanup.
+    /eacm/cl_mde_posting_request=>clear_pending( ).
+    /eacm/cl_mde_test_request=>clear_pending( ).
   ENDMETHOD.
 
   METHOD cleanup_finalize.
+    /eacm/cl_mde_posting_request=>clear_pending( ).
+    /eacm/cl_mde_test_request=>clear_pending( ).
   ENDMETHOD.
+
 ENDCLASS.
 

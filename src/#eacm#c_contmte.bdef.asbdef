@@ -5,5 +5,7 @@ define behavior for /EACM/C_CONTMTE //alias <alias_name>
 {
 
   use action PostMte;
+  use function GetDefaultsForMte;
   use action PostMteDirect;
+  use function GetDefaultsForMteDirect;
 }

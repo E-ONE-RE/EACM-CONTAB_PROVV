@@ -5,7 +5,12 @@ CLASS /eacm/cl_mde_posting_debug DEFINITION
   PUBLIC SECTION.
     INTERFACES if_oo_adt_classrun.
 ENDCLASS.
-CLASS /eacm/cl_mde_posting_debug IMPLEMENTATION.
+
+
+
+CLASS /EACM/CL_MDE_POSTING_DEBUG IMPLEMENTATION.
+
+
   METHOD if_oo_adt_classrun~main.
     " Eseguire in ADT con F9 (ABAP Application Console).
     " Impostare un breakpoint sulla chiamata seguente o in RUN_PENDING.

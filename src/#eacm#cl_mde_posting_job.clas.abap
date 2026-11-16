@@ -9,7 +9,9 @@ CLASS /eacm/cl_mde_posting_job DEFINITION
 ENDCLASS.
 
 
-CLASS /eacm/cl_mde_posting_job IMPLEMENTATION.
+
+CLASS /EACM/CL_MDE_POSTING_JOB IMPLEMENTATION.
+
 
   METHOD if_apj_dt_exec_object~get_parameters.
     CLEAR et_parameter_def.
@@ -30,4 +32,3 @@ CLASS /eacm/cl_mde_posting_job IMPLEMENTATION.
     ENDLOOP.
   ENDMETHOD.
 ENDCLASS.
-

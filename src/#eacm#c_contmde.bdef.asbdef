@@ -7,4 +7,5 @@ define behavior for /EACM/C_CONTMDE //alias <alias_name>
 //  use update;
 //  use delete;
   use action PostMde;
+  use function GetDefaultsForMde;
 }

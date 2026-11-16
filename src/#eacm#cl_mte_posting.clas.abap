@@ -6,7 +6,7 @@ CLASS /eacm/cl_mte_posting DEFINITION
   PUBLIC SECTION.
     TYPES:
       tt_agent_range TYPE RANGE OF /eacm/zpraa-zcdaz,
-      tt_payment_type_range TYPE RANGE OF /eacm/zpraa-ztpag,
+      tt_agent_type_range TYPE RANGE OF /eacm/zpraa-ztpag,
       tt_sales_org_range TYPE RANGE OF /eacm/zprdp-vkorg,
       tt_commission_class_range TYPE RANGE OF /eacm/zprdp-zclpr,
       tt_billing_document_range TYPE RANGE OF /eacm/zprdp-vbeln,
@@ -26,7 +26,7 @@ CLASS /eacm/cl_mte_posting DEFINITION
         defer_status_update      TYPE abap_bool,
         external_reference       TYPE xblnr,
         agent_range              TYPE tt_agent_range,
-        payment_type_range       TYPE tt_payment_type_range,
+        agent_type_range       TYPE tt_agent_type_range,
         sales_org_range          TYPE tt_sales_org_range,
         commission_class_range   TYPE tt_commission_class_range,
         billing_document_range   TYPE tt_billing_document_range,
@@ -101,11 +101,11 @@ CLASS /eacm/cl_mte_posting DEFINITION
       BEGIN OF ty_agent,
         agent        TYPE /eacm/zpraa-zcdaz,
         supplier     TYPE /eacm/zpraa-lifnr,
-        payment_type TYPE /eacm/zpraa-ztpag,
+        agent_type   TYPE /eacm/zpraa-ztpag,
       END OF ty_agent,
 
       BEGIN OF ty_prdo_info,
-        payment_type TYPE /eacm/prdo-ztpag,
+        agent_type TYPE /eacm/prdo-ztpag,
         doc_category TYPE /eacm/prdo-vbtyp,
         exchange_rate TYPE /eacm/prdo-kurrf,
       END OF ty_prdo_info,
@@ -134,7 +134,7 @@ CLASS /eacm/cl_mte_posting DEFINITION
         commission_class        TYPE /eacm/zprdp-zclpr,
         billing_document        TYPE /eacm/zprdp-vbeln,
         agent                   TYPE /eacm/zcdaz,
-        payment_type            TYPE /eacm/prdo-ztpag,
+        agent_type            TYPE /eacm/prdo-ztpag,
         currency                TYPE waers,
         business_area           TYPE gsber,
         supplier                TYPE lifnr,
@@ -183,8 +183,8 @@ CLASS /eacm/cl_mte_posting DEFINITION
       RETURNING VALUE(rt_zprdp) TYPE tt_zprdp.
 
     METHODS get_posting_agent_type_range
-      IMPORTING it_requested_range TYPE tt_payment_type_range
-      RETURNING VALUE(rt_agent_type_range) TYPE tt_payment_type_range.
+      IMPORTING it_requested_range TYPE tt_agent_type_range
+      RETURNING VALUE(rt_agent_type_range) TYPE tt_agent_type_range.
 
     METHODS get_agent
       IMPORTING
@@ -349,7 +349,9 @@ CLASS /eacm/cl_mte_posting DEFINITION
 ENDCLASS.
 
 
-CLASS /eacm/cl_mte_posting IMPLEMENTATION.
+
+CLASS /EACM/CL_MTE_POSTING IMPLEMENTATION.
+
 
   METHOD run.
     IF validate(
@@ -386,13 +388,16 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
 
     LOOP AT lt_groups INTO DATA(ls_group).
       IF is_selection-test_run = abap_true.
-        append_message(
-          EXPORTING
-            iv_type = gc_msg_success
-            iv_text = |Simulazione MTE: agente { ls_group-agent }, importo { ls_group-amount } { ls_group-currency }, righe { lines( ls_group-source_rows ) }.|
-            iv_agent = ls_group-agent
-          CHANGING
-            ct_result = rt_result ).
+        APPEND VALUE #(
+          type         = gc_msg_success
+          message_text = |Simulazione MTE: agente { ls_group-agent }, importo { ls_group-amount } { ls_group-currency }, righe { lines( ls_group-source_rows ) }.|
+          company_code = ls_group-company_code
+          sales_org    = ls_group-sales_org
+          agent        = ls_group-agent
+          currency     = ls_group-currency
+          amount       = ls_group-amount
+          source_count = lines( ls_group-source_rows )
+        ) TO rt_result.
         CONTINUE.
       ENDIF.
 
@@ -411,60 +416,6 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
     ENDLOOP.
   ENDMETHOD.
 
-
-  METHOD run_direct.
-    DATA lt_status TYPE tt_job_status.
-    DATA lv_count TYPE i.
-
-    TRY.
-        prepare_status_requests(
-          EXPORTING is_selection = is_selection
-          IMPORTING ev_count = lv_count
-                    et_status = lt_status ).
-      CATCH cx_root INTO DATA(lx_prepare).
-        DATA(lv_prepare_error) = build_exception_message( lx_prepare ).
-        LOOP AT lt_status INTO DATA(ls_prepared_status).
-          mark_status_error(
-            is_status = ls_prepared_status
-            iv_message = lv_prepare_error ).
-        ENDLOOP.
-        append_message(
-          EXPORTING
-            iv_type = gc_msg_error
-            iv_text = lv_prepare_error
-          CHANGING ct_result = rt_result ).
-        RETURN.
-    ENDTRY.
-
-    IF lt_status IS INITIAL.
-      append_message(
-        EXPORTING
-          iv_type = gc_msg_warning
-          iv_text = 'Nessuna richiesta MTE nuova da contabilizzare direttamente.'
-        CHANGING ct_result = rt_result ).
-      RETURN.
-    ENDIF.
-
-    LOOP AT lt_status INTO DATA(ls_status).
-      TRY.
-          DATA(lt_processed) = process_status(
-            is_status = ls_status
-            iv_direct = abap_true ).
-          APPEND LINES OF lt_processed TO rt_result.
-        CATCH cx_root INTO DATA(lx_process).
-          DATA(lv_error) = build_exception_message( lx_process ).
-          mark_status_error(
-            is_status = ls_status
-            iv_message = lv_error ).
-          append_message(
-            EXPORTING
-              iv_type = gc_msg_error
-              iv_text = lv_error
-              iv_agent = ls_status-zcdaz
-            CHANGING ct_result = rt_result ).
-      ENDTRY.
-    ENDLOOP.
-  ENDMETHOD.
 
   METHOD validate.
     rv_valid = abap_true.
@@ -514,6 +465,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
     ENDIF.
   ENDMETHOD.
 
+
   METHOD load_config.
     DATA lv_space TYPE c LENGTH 1.
 
@@ -555,6 +507,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
     ENDIF.
   ENDMETHOD.
 
+
   METHOD load_source_rows.
     DATA:
       lv_has_agent_range TYPE abap_bool,
@@ -592,62 +545,65 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       INTO TABLE @rt_zprdp.
   ENDMETHOD.
 
-  METHOD get_posting_agent_type_range.
-    DATA lt_agent_types TYPE STANDARD TABLE OF /eacm/zpr02-ztpag WITH EMPTY KEY.
 
-    IF it_requested_range IS INITIAL.
-      SELECT DISTINCT ztpag
-        FROM /eacm/zpr02
-        WHERE zcont = 'X'
-        INTO TABLE @lt_agent_types.
+  METHOD update_status_schedule_message.
+    DATA lv_now TYPE /eacm/job_mte-changed_at.
+    DATA lv_has_agent_range TYPE abap_bool.
+    DATA lv_has_sales_org_range TYPE abap_bool.
+
+    lv_has_agent_range = xsdbool( is_selection-agent_range IS NOT INITIAL ).
+    lv_has_sales_org_range = xsdbool( is_selection-sales_org_range IS NOT INITIAL ).
+    GET TIME STAMP FIELD lv_now.
+
+    IF iv_status IS INITIAL.
+      UPDATE /eacm/job_mte
+        SET changed_by   = @sy-uname,
+            changed_at   = @lv_now,
+            last_message = @iv_message
+        WHERE bukrs = @is_selection-company_code
+          AND ( @lv_has_agent_range = @abap_false OR zcdaz IN @is_selection-agent_range )
+          AND ( @lv_has_sales_org_range = @abap_false OR vkorg IN @is_selection-sales_org_range )
+          AND status = 'I'.
     ELSE.
-      SELECT DISTINCT ztpag
-        FROM /eacm/zpr02
-        WHERE zcont = 'X'
-          AND ztpag IN @it_requested_range
-        INTO TABLE @lt_agent_types.
-    ENDIF.
-
-    LOOP AT lt_agent_types INTO DATA(lv_agent_type).
-      APPEND VALUE #(
-        sign   = 'I'
-        option = 'EQ'
-        low    = lv_agent_type ) TO rt_agent_type_range.
-    ENDLOOP.
-
-    "Legacy CHECK_RANGE: un range vuoto deve selezionare soltanto il valore iniziale.
-    IF rt_agent_type_range IS INITIAL.
-      APPEND VALUE #(
-        sign   = 'I'
-        option = 'EQ' ) TO rt_agent_type_range.
+      UPDATE /eacm/job_mte
+        SET status       = @iv_status,
+            changed_by   = @sy-uname,
+            changed_at   = @lv_now,
+            last_message = @iv_message
+        WHERE bukrs = @is_selection-company_code
+          AND ( @lv_has_agent_range = @abap_false OR zcdaz IN @is_selection-agent_range )
+          AND ( @lv_has_sales_org_range = @abap_false OR vkorg IN @is_selection-sales_org_range )
+          AND status = 'I'.
     ENDIF.
   ENDMETHOD.
+
 
   METHOD get_agent.
     DATA lv_has_payment_range TYPE abap_bool.
     DATA lt_agent TYPE STANDARD TABLE OF ty_agent WITH EMPTY KEY.
 
-    lv_has_payment_range = xsdbool( is_selection-payment_type_range IS NOT INITIAL ).
+    lv_has_payment_range = xsdbool( is_selection-agent_type_range IS NOT INITIAL ).
 
     SELECT zcdaz AS agent,
            lifnr AS supplier,
-           ztpag AS payment_type
+           ztpag AS agent_type
       FROM /eacm/zpraa
       WHERE zcdaz = @iv_agent
         AND erdat <= @is_selection-posting_date
         AND zstre <> 'A'
         AND zstre <> 'S'
-        AND ( @lv_has_payment_range = @abap_false OR ztpag IN @is_selection-payment_type_range )
+        AND ( @lv_has_payment_range = @abap_false OR ztpag IN @is_selection-agent_type_range )
       ORDER BY erdat DESCENDING
       INTO TABLE @lt_agent.
 
     READ TABLE lt_agent INTO rs_agent INDEX 1.
   ENDMETHOD.
 
+
   METHOD get_prdo_info.
     DATA lv_has_payment_range TYPE abap_bool.
 
-    lv_has_payment_range = xsdbool( is_selection-payment_type_range IS NOT INITIAL ).
+    lv_has_payment_range = xsdbool( is_selection-agent_type_range IS NOT INITIAL ).
 
     SELECT SINGLE ztpag, vbtyp, kurrf
       FROM /eacm/prdo
@@ -658,11 +614,12 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
         AND posnr = @is_zprdp-posnr
         AND zcdaz = @is_zprdp-zcdaz
         AND zidag = @is_zprdp-zidag
-        AND ( @lv_has_payment_range = @abap_false OR ztpag IN @is_selection-payment_type_range )
-      INTO (@rs_prdo-payment_type,
+        AND ( @lv_has_payment_range = @abap_false OR ztpag IN @is_selection-agent_type_range )
+      INTO (@rs_prdo-agent_type,
             @rs_prdo-doc_category,
             @rs_prdo-exchange_rate).
   ENDMETHOD.
+
 
   METHOD determine_accounts.
     DATA lv_space TYPE c LENGTH 1.
@@ -674,7 +631,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       SELECT SINGLE zccos
         FROM /eacm/zprse
         WHERE bukrs  = @is_zprdp-bukrs
-          AND ztpag  = @is_prdo-payment_type
+          AND ztpag  = @is_prdo-agent_type
           AND waerk  = @lv_currency
           AND zclpr = @is_zprdp-zclpr
           AND vkorg  = @is_zprdp-vkorg
@@ -684,7 +641,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
         SELECT SINGLE zccos
           FROM /eacm/zprse
           WHERE bukrs  = @is_zprdp-bukrs
-            AND ztpag  = @is_prdo-payment_type
+            AND ztpag  = @is_prdo-agent_type
             AND waerk  = @lv_currency
             AND zclpr = @lv_space
             AND vkorg  = @is_zprdp-vkorg
@@ -695,7 +652,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
         SELECT SINGLE zccos
           FROM /eacm/zprse
           WHERE bukrs  = @is_zprdp-bukrs
-            AND ztpag  = @is_prdo-payment_type
+            AND ztpag  = @is_prdo-agent_type
             AND waerk  = @lv_currency
             AND zclpr = @is_zprdp-zclpr
             AND vkorg  = @lv_space
@@ -706,7 +663,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
         SELECT SINGLE zccos
           FROM /eacm/zprse
           WHERE bukrs  = @is_zprdp-bukrs
-            AND ztpag  = @is_prdo-payment_type
+            AND ztpag  = @is_prdo-agent_type
             AND waerk  = @lv_currency
             AND zclpr = @lv_space
             AND vkorg  = @lv_space
@@ -717,7 +674,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
     SELECT SINGLE zcpts, zcpts_cs, zcppm, zcppm_cs, mwskz
       FROM /eacm/zprsp
       WHERE bukrs = @is_zprdp-bukrs
-        AND ztpag = @is_prdo-payment_type
+        AND ztpag = @is_prdo-agent_type
         AND waerk = @lv_currency
         AND vkorg = @is_zprdp-vkorg
       INTO (@DATA(lv_zcpts),
@@ -733,7 +690,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       SELECT zcpts, zcpts_cs, zcppm, zcppm_cs, mwskz
         FROM /eacm/zprsp
         WHERE bukrs = @is_zprdp-bukrs
-          AND ztpag = @is_prdo-payment_type
+          AND ztpag = @is_prdo-agent_type
           AND waerk = @lv_currency
         ORDER BY zcpts
         INTO (@lv_zcpts,
@@ -750,7 +707,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       append_message(
         EXPORTING
           iv_type = gc_msg_error
-          iv_text = |ZPRSP non trovato per agente { is_zprdp-zcdaz }, tipo { is_prdo-payment_type }, valuta { lv_currency }.|
+          iv_text = |ZPRSP non trovato per agente { is_zprdp-zcdaz }, tipo { is_prdo-agent_type }, valuta { lv_currency }.|
           iv_agent = is_zprdp-zcdaz
         CHANGING
           ct_result = ct_result ).
@@ -767,7 +724,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       append_message(
         EXPORTING
           iv_type = gc_msg_error
-          iv_text = |Conto maturande MTE non trovato per agente { is_zprdp-zcdaz }, tipo { is_prdo-payment_type }, valuta { lv_currency }.|
+          iv_text = |Conto maturande MTE non trovato per agente { is_zprdp-zcdaz }, tipo { is_prdo-agent_type }, valuta { lv_currency }.|
           iv_agent = is_zprdp-zcdaz
         CHANGING
           ct_result = ct_result ).
@@ -778,7 +735,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       append_message(
         EXPORTING
           iv_type = gc_msg_error
-          iv_text = |Conto maturate MTE non trovato in /EACM/ZPRSP per agente { is_zprdp-zcdaz }, tipo { is_prdo-payment_type }, valuta { lv_currency }.|
+          iv_text = |Conto maturate MTE non trovato in /EACM/ZPRSP per agente { is_zprdp-zcdaz }, tipo { is_prdo-agent_type }, valuta { lv_currency }.|
           iv_agent = is_zprdp-zcdaz
         CHANGING
           ct_result = ct_result ).
@@ -798,6 +755,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
           ct_result = ct_result ).
     ENDIF.
   ENDMETHOD.
+
 
   METHOD determine_assignment.
     rs_assignment-business_area = determine_business_area( is_zprdp ).
@@ -846,6 +804,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       ENDSELECT.    ENDIF.
   ENDMETHOD.
 
+
   METHOD determine_business_area.
   "attualmente su /EACM/ZPR43 non è presente questo caso: campo = 'GSBER'
   "quindi per ora non lo gestiamo (le tabelle vbrp e tvta non non accessibili da btp)
@@ -870,6 +829,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
     ENDIF.
   ENDMETHOD.
 
+
   METHOD get_document_sign.
     rv_sign = 1.
 
@@ -887,6 +847,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
     ENDIF.
   ENDMETHOD.
 
+
   METHOD determine_assignment_number.
     rv_zuonr = is_selection-assignment_reference.
 
@@ -901,6 +862,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       rv_zuonr = is_group-agent.
     ENDIF.
   ENDMETHOD.
+
 
   METHOD determine_item_text.
     rv_text = is_selection-item_text.
@@ -920,6 +882,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       rv_text = 'eACM - MTE'.
     ENDIF.
   ENDMETHOD.
+
 
   METHOD format_by_rule.
     FIELD-SYMBOLS:
@@ -971,6 +934,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
     ENDDO.
   ENDMETHOD.
 
+
   METHOD get_rule_value.
     DATA(lv_field) = to_upper( iv_field ).
 
@@ -992,7 +956,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       WHEN 'WAERK' OR 'ZWAER'.
         rv_value = is_group-currency.
       WHEN 'ZTPAG' OR 'ZZTPAG'.
-        rv_value = is_group-payment_type.
+        rv_value = is_group-agent_type.
       WHEN 'ZCLPR' OR 'ZZCLPR'.
         rv_value = is_group-commission_class.
       WHEN 'ZAMCF'.
@@ -1006,10 +970,11 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
     ENDCASE.
   ENDMETHOD.
 
+
   METHOD collect_to_post.
     DATA(ls_effective_selection) = is_selection.
-    ls_effective_selection-payment_type_range = get_posting_agent_type_range(
-      is_selection-payment_type_range ).
+    ls_effective_selection-agent_type_range = get_posting_agent_type_range(
+      is_selection-agent_type_range ).
 
     DATA(lt_zprdp) = load_source_rows( ls_effective_selection ).
     DATA ls_group TYPE ty_group.
@@ -1021,7 +986,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
         is_zprdp     = ls_zprdp
         is_selection = ls_effective_selection ).
 
-      IF ls_prdo-payment_type IS INITIAL.
+      IF ls_prdo-agent_type IS INITIAL.
         append_message(
           EXPORTING
             iv_type = gc_msg_warning
@@ -1092,7 +1057,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
           AND distribution_chan = ls_zprdp-vtweg
 *          AND commission_class  = ls_zprdp-zclpr
           AND agent             = ls_zprdp-zcdaz
-          AND payment_type      = ls_prdo-payment_type
+          AND agent_type      = ls_prdo-agent_type
           AND currency          = lv_currency
           AND business_area     = ls_assignment-business_area
           AND supplier          = ls_agent-supplier
@@ -1113,7 +1078,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
           commission_class      = ls_zprdp-zclpr
           billing_document      = ls_zprdp-vbeln
           agent                 = ls_zprdp-zcdaz
-          payment_type          = ls_prdo-payment_type
+          agent_type            = ls_prdo-agent_type
           currency              = lv_currency
           business_area         = ls_assignment-business_area
           supplier              = ls_agent-supplier
@@ -1146,6 +1111,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       MODIFY rt_group FROM ls_group INDEX lv_update_index.
     ENDLOOP.
   ENDMETHOD.
+
 
   METHOD post_group.
 
@@ -1337,6 +1303,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
 *********************
   ENDMETHOD.
 
+
   METHOD mark_group_posted.
     LOOP AT is_group-source_rows INTO DATA(ls_zprdp).
       ls_zprdp-budat = is_selection-posting_date.
@@ -1350,6 +1317,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
     ENDLOOP.
   ENDMETHOD.
 
+
   METHOD append_message.
     APPEND VALUE #(
       type = iv_type
@@ -1358,12 +1326,95 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
   ENDMETHOD.
 
 
-  METHOD enqueue_status_requests.
+  METHOD resolve_group_jobs.
+    DATA lt_used_jobs TYPE SORTED TABLE OF sysuuid_x16 WITH UNIQUE KEY table_line.
+    DATA lt_used_keys TYPE tt_source_key.
+
+    LOOP AT it_groups INTO DATA(ls_group).
+      DATA(lv_job_uuid) = find_group_job( ls_group ).
+      LOOP AT ls_group-source_rows INTO DATA(ls_source).
+        DATA(ls_key) = build_source_key( ls_source ).
+        INSERT ls_key INTO TABLE lt_used_keys.
+        IF sy-subrc <> 0.
+          RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+            EXPORTING iv_text = |La riga MTE { ls_source-vbeln }/{ ls_source-posnr } compare in piu gruppi: verificare la chiave sorgente prima del retry.|.
+        ENDIF.
+      ENDLOOP.
+      IF lv_job_uuid IS NOT INITIAL.
+        INSERT lv_job_uuid INTO TABLE lt_used_jobs.
+        IF sy-subrc <> 0.
+          RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+            EXPORTING iv_text = |La richiesta MTE { lv_job_uuid } appartiene a piu gruppi: ripristinare il raggruppamento originale prima del retry.|.
+        ENDIF.
+      ENDIF.
+      APPEND lv_job_uuid TO rt_jobs.
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD build_source_key.
+    " Ricerca e inserimento devono usare le stesse conversioni DDIC.
+    rs_key = VALUE #(
+      bukrs = is_source-bukrs vkorg = is_source-vkorg
+      vtweg = is_source-vtweg zclpr = is_source-zclpr
+      vbeln = is_source-vbeln posnr = is_source-posnr
+      zcdaz = is_source-zcdaz zidag = is_source-zidag
+      zidfs = is_source-zidfs zamcf = is_source-zamcf ).
+  ENDMETHOD.
+
+
+  METHOD run_direct.
     DATA lt_status TYPE tt_job_status.
-    prepare_status_requests(
-      EXPORTING is_selection = is_selection
-      IMPORTING ev_count = rv_count
-                et_status = lt_status ).
+    DATA lv_count TYPE i.
+
+    TRY.
+        prepare_status_requests(
+          EXPORTING is_selection = is_selection
+          IMPORTING ev_count = lv_count
+                    et_status = lt_status ).
+      CATCH cx_root INTO DATA(lx_prepare).
+        DATA(lv_prepare_error) = build_exception_message( lx_prepare ).
+        LOOP AT lt_status INTO DATA(ls_prepared_status).
+          mark_status_error(
+            is_status = ls_prepared_status
+            iv_message = lv_prepare_error ).
+        ENDLOOP.
+        append_message(
+          EXPORTING
+            iv_type = gc_msg_error
+            iv_text = lv_prepare_error
+          CHANGING ct_result = rt_result ).
+        RETURN.
+    ENDTRY.
+
+    IF lt_status IS INITIAL.
+      append_message(
+        EXPORTING
+          iv_type = gc_msg_warning
+          iv_text = 'Nessuna richiesta MTE nuova da contabilizzare direttamente.'
+        CHANGING ct_result = rt_result ).
+      RETURN.
+    ENDIF.
+
+    LOOP AT lt_status INTO DATA(ls_status).
+      TRY.
+          DATA(lt_processed) = process_status(
+            is_status = ls_status
+            iv_direct = abap_true ).
+          APPEND LINES OF lt_processed TO rt_result.
+        CATCH cx_root INTO DATA(lx_process).
+          DATA(lv_error) = build_exception_message( lx_process ).
+          mark_status_error(
+            is_status = ls_status
+            iv_message = lv_error ).
+          append_message(
+            EXPORTING
+              iv_type = gc_msg_error
+              iv_text = lv_error
+              iv_agent = ls_status-zcdaz
+            CHANGING ct_result = rt_result ).
+      ENDTRY.
+    ENDLOOP.
   ENDMETHOD.
 
 
@@ -1414,7 +1465,7 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
 
       IF lv_job_uuid IS NOT INITIAL.
         CLEAR ls_existing_status.
-        SELECT SINGLE *
+        SELECT SINGLE * "#EC CI_ALL_FIELDS_NEEDED
           FROM /eacm/job_mte
           WHERE job_uuid = @lv_job_uuid
           INTO @ls_existing_status.
@@ -1526,6 +1577,201 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
   ENDMETHOD.
 
 
+  METHOD build_exception_message.
+    DATA lo_error TYPE REF TO cx_root.
+    lo_error = ix_error.
+
+    WHILE lo_error IS BOUND.
+      DATA(lo_type) = cl_abap_typedescr=>describe_by_object_ref( lo_error ).
+      lo_error->get_source_position(
+        IMPORTING
+          program_name = DATA(lv_program)
+          include_name = DATA(lv_include)
+          source_line  = DATA(lv_line) ).
+      DATA(lv_origin) = COND string(
+        WHEN lv_include IS INITIAL THEN lv_program
+        ELSE lv_include ).
+      DATA(lv_location) = |{ lo_type->absolute_name } in { lv_origin }:{ lv_line }|.
+      rv_message = COND #(
+        WHEN rv_message IS INITIAL
+        THEN |User { sy-uname }; { lv_location }|
+        ELSE |{ rv_message }; { lv_location }| ).
+
+      IF lo_error IS INSTANCE OF /eacm/cx_api_error.
+        DATA(lx_api_error) = CAST /eacm/cx_api_error( lo_error ).
+        IF lx_api_error->mv_context IS NOT INITIAL
+           AND ( rv_message IS INITIAL
+                 OR rv_message NS lx_api_error->mv_context ).
+          rv_message = COND #(
+            WHEN rv_message IS INITIAL
+            THEN lx_api_error->mv_context
+            ELSE |{ rv_message }; { lx_api_error->mv_context }| ).
+        ENDIF.
+      ENDIF.
+
+      DATA(lv_text) = lo_error->get_text( ).
+      IF lv_text IS NOT INITIAL
+         AND ( rv_message IS INITIAL OR rv_message NS lv_text ).
+        rv_message = COND #(
+          WHEN rv_message IS INITIAL
+          THEN lv_text
+          ELSE |{ rv_message }; { lv_text }| ).
+      ENDIF.
+
+      "Il testo lungo puo contenere il dettaglio anche nelle eccezioni PREVIOUS.
+      DATA(lv_longtext) = lo_error->get_longtext( ).
+      REPLACE ALL OCCURRENCES OF cl_abap_char_utilities=>newline
+        IN lv_longtext WITH ` `.
+      REPLACE ALL OCCURRENCES OF cl_abap_char_utilities=>cr_lf
+        IN lv_longtext WITH ` `.
+      CONDENSE lv_longtext.
+
+      IF lv_longtext IS NOT INITIAL
+         AND lv_longtext <> lv_text
+         AND ( rv_message IS INITIAL OR rv_message NS lv_longtext ).
+        rv_message = COND #(
+          WHEN rv_message IS INITIAL
+          THEN lv_longtext
+          ELSE |{ rv_message }; { lv_longtext }| ).
+      ENDIF.
+
+      lo_error = lo_error->previous.
+    ENDWHILE.
+
+    IF rv_message IS INITIAL.
+      rv_message = 'Eccezione non identificata durante la contabilizzazione MTE.'.
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD build_error_message.
+    LOOP AT it_result INTO DATA(ls_message)
+      WHERE type = 'E'
+         OR type = 'A'
+         OR type = 'X'.
+      CHECK ls_message-message_text IS NOT INITIAL.
+      rv_message = COND #(
+        WHEN rv_message IS INITIAL
+        THEN ls_message-message_text
+        ELSE |{ rv_message }; { ls_message-message_text }| ).
+    ENDLOOP.
+
+    IF rv_message IS INITIAL.
+      rv_message = 'Contabilizzazione MTE terminata con errori.'.
+    ELSEIF strlen( rv_message ) > 500.
+      rv_message = substring( val = rv_message off = 0 len = 497 ) && `...`.
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD build_group_from_status.
+    rs_group = VALUE #(
+      company_code          = is_status-bukrs
+      sales_org             = is_status-vkorg
+      distribution_chan     = is_status-vtweg
+      commission_class      = is_status-zclpr
+      agent                 = is_status-zcdaz
+      agent_type            = is_status-ztpag
+      currency              = is_status-waers
+      supplier              = is_status-lifnr
+      facsimile_period      = is_status-zamcf
+      facsimile_progressive = is_status-zidfs
+      business_area         = is_status-business_area
+      assignment_number     = is_status-assignment_reference
+      item_text             = is_status-item_text
+      amount                = is_status-amount ).
+
+    rs_group-accounts-accrual_account = is_status-accrual_account.
+    rs_group-accounts-accrual_special_gl = is_status-accrual_special_gl.
+    rs_group-accounts-maturity_account = is_status-maturity_account.
+    rs_group-accounts-maturity_special_gl = is_status-maturity_special_gl.
+    rs_group-accounts-tax_code = is_status-tax_code.
+    rs_group-assignment-business_area = is_status-business_area.
+    rs_group-assignment-cost_center = is_status-cost_center.
+    rs_group-assignment-order_number = is_status-order_number.
+    rs_group-assignment-profit_center = is_status-profit_center.
+
+    SELECT *
+      FROM /eacm/job_mtesrc
+      WHERE job_uuid = @is_status-job_uuid
+      INTO TABLE @DATA(lt_source_keys).
+
+    LOOP AT lt_source_keys INTO DATA(ls_key).
+*      SELECT SINGLE *
+      SELECT  *
+        FROM /eacm/zprdp
+        WHERE bukrs = @ls_key-bukrs
+          AND vkorg = @ls_key-vkorg
+          AND vtweg = @ls_key-vtweg
+          AND zclpr = @ls_key-zclpr
+          AND vbeln = @ls_key-vbeln
+          AND posnr = @ls_key-posnr
+          AND zcdaz = @ls_key-zcdaz
+          AND zidag = @ls_key-zidag
+          AND zidfs = @ls_key-zidfs
+          AND zamcf = @ls_key-zamcf
+        ORDER BY bukrs
+        INTO @DATA(ls_source)
+        UP TO 1 ROWS.
+      ENDSELECT.
+      IF sy-subrc = 0.
+        APPEND ls_source TO rs_group-source_rows.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD build_status_from_group.
+    DATA lv_uuid_c32 TYPE sysuuid_c32.
+
+    TRY.
+        cl_system_uuid=>convert_uuid_x16_static(
+          EXPORTING uuid     = iv_job_uuid
+          IMPORTING uuid_c32 = lv_uuid_c32 ).
+      CATCH cx_uuid_error INTO DATA(lx_uuid).
+        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+          EXPORTING iv_text = lx_uuid->get_text( ).
+    ENDTRY.
+
+    rs_status = VALUE #(
+      job_uuid              = iv_job_uuid
+      status                = 'I'
+      bukrs                 = is_group-company_code
+      vkorg                 = is_group-sales_org
+      vtweg                 = is_group-distribution_chan
+      zclpr                 = is_group-commission_class
+      zcdaz                 = is_group-agent
+      ztpag                 = is_group-agent_type
+      waers                 = is_group-currency
+      lifnr                 = is_group-supplier
+      zamcf                 = is_group-facsimile_period
+      zidfs                 = is_group-facsimile_progressive
+      bldat                 = is_selection-document_date
+      budat                 = is_selection-posting_date
+      blart                 = COND #( WHEN is_selection-accounting_document_type IS INITIAL
+                                      THEN gc_default_blart
+                                      ELSE is_selection-accounting_document_type )
+      use_doc_rate          = is_selection-use_document_date_rate
+      assignment_rule       = is_selection-assignment_rule
+      assignment_reference  = is_group-assignment_number
+      text_rule             = is_selection-text_rule
+      item_text             = is_group-item_text
+      business_area         = is_group-business_area
+      cost_center           = is_group-assignment-cost_center
+      order_number          = is_group-assignment-order_number
+      profit_center         = is_group-assignment-profit_center
+      accrual_account       = is_group-accounts-accrual_account
+      accrual_special_gl    = is_group-accounts-accrual_special_gl
+      maturity_account      = is_group-accounts-maturity_account
+      maturity_special_gl   = is_group-accounts-maturity_special_gl
+      tax_code              = is_group-accounts-tax_code
+      amount                = is_group-amount
+      source_count          = lines( is_group-source_rows )
+      xblnr                 = lv_uuid_c32(16)
+      xblnr_gjahr           = is_selection-posting_date(4) ).
+  ENDMETHOD.
+
+
   METHOD count_status_requests.
     DATA lt_result TYPE tt_result.
 
@@ -1573,35 +1819,193 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
   ENDMETHOD.
 
 
-  METHOD update_status_schedule_message.
-    DATA lv_now TYPE /eacm/job_mte-changed_at.
-    DATA lv_has_agent_range TYPE abap_bool.
-    DATA lv_has_sales_org_range TYPE abap_bool.
+  METHOD enqueue_status_requests.
+    DATA lt_status TYPE tt_job_status.
+    prepare_status_requests(
+      EXPORTING is_selection = is_selection
+      IMPORTING ev_count = rv_count
+                et_status = lt_status ).
+  ENDMETHOD.
 
-    lv_has_agent_range = xsdbool( is_selection-agent_range IS NOT INITIAL ).
-    lv_has_sales_org_range = xsdbool( is_selection-sales_org_range IS NOT INITIAL ).
-    GET TIME STAMP FIELD lv_now.
 
-    IF iv_status IS INITIAL.
-      UPDATE /eacm/job_mte
-        SET changed_by   = @sy-uname,
-            changed_at   = @lv_now,
-            last_message = @iv_message
-        WHERE bukrs = @is_selection-company_code
-          AND ( @lv_has_agent_range = @abap_false OR zcdaz IN @is_selection-agent_range )
-          AND ( @lv_has_sales_org_range = @abap_false OR vkorg IN @is_selection-sales_org_range )
-          AND status = 'I'.
-    ELSE.
-      UPDATE /eacm/job_mte
-        SET status       = @iv_status,
-            changed_by   = @sy-uname,
-            changed_at   = @lv_now,
-            last_message = @iv_message
-        WHERE bukrs = @is_selection-company_code
-          AND ( @lv_has_agent_range = @abap_false OR zcdaz IN @is_selection-agent_range )
-          AND ( @lv_has_sales_org_range = @abap_false OR vkorg IN @is_selection-sales_org_range )
-          AND status = 'I'.
+  METHOD find_group_job.
+    DATA lt_keys TYPE tt_source_key.
+    DATA lv_linked_count TYPE i.
+    DATA lv_existing_job_uuid TYPE sysuuid_x16.
+
+    LOOP AT is_group-source_rows INTO DATA(ls_source).
+      DATA(ls_key) = build_source_key( ls_source ).
+      INSERT ls_key INTO TABLE lt_keys.
+      IF sy-subrc <> 0.
+        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+          EXPORTING iv_text = |Chiave sorgente MTE duplicata nel gruppo per { ls_source-vbeln }/{ ls_source-posnr }: verificare la chiave e i tipi DDIC.|.
+      ENDIF.
+
+      CLEAR lv_existing_job_uuid.
+      SELECT SINGLE job_uuid "#EC CI_NOWHERE
+        FROM /eacm/job_mtesrc
+        WHERE bukrs = @ls_key-bukrs
+          AND vkorg = @ls_key-vkorg
+          AND vtweg = @ls_key-vtweg
+          AND zclpr = @ls_key-zclpr
+          AND vbeln = @ls_key-vbeln
+          AND posnr = @ls_key-posnr
+          AND zcdaz = @ls_key-zcdaz
+          AND zidag = @ls_key-zidag
+          AND zidfs = @ls_key-zidfs
+          AND zamcf = @ls_key-zamcf
+          "ignoro i record "orfani"
+          AND job_uuid IN ( SELECT job_uuid FROM /eacm/job_mte )
+         INTO @lv_existing_job_uuid.
+      IF sy-subrc <> 0.
+        CONTINUE.
+      ENDIF.
+      IF lv_existing_job_uuid IS INITIAL.
+        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+          EXPORTING iv_text = |Collegamento MTE senza UUID per { ls_source-vbeln }/{ ls_source-posnr }.|.
+      ENDIF.
+      lv_linked_count += 1.
+      IF rv_job_uuid IS INITIAL.
+        rv_job_uuid = lv_existing_job_uuid.
+      ELSEIF rv_job_uuid <> lv_existing_job_uuid.
+        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+          EXPORTING iv_text = |Il gruppo MTE contiene richieste diverse ({ rv_job_uuid } e { lv_existing_job_uuid }), rilevate su { ls_source-vbeln }/{ ls_source-posnr }: ripristinare il raggruppamento originale prima del retry.|.
+      ENDIF.
+    ENDLOOP.
+
+    IF rv_job_uuid IS INITIAL.
+      RETURN.
     ENDIF.
+
+    SELECT SINGLE * "#EC CI_ALL_FIELDS_NEEDED
+      FROM /eacm/job_mte
+      WHERE job_uuid = @rv_job_uuid
+      INTO @DATA(ls_existing_status).
+    IF sy-subrc <> 0.
+      RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+        EXPORTING iv_text = |Testata MTE { rv_job_uuid } non trovata per il gruppo selezionato.|.
+    ENDIF.
+
+    DATA(lv_status) = ls_existing_status-status.
+    IF lv_status = 'I' OR lv_status = 'W' OR lv_status = 'C'.
+      IF lv_linked_count <> lines( lt_keys ).
+        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+          EXPORTING iv_text = |Gruppo MTE parzialmente collegato alla richiesta { rv_job_uuid } in stato { lv_status }: completare o verificare la richiesta prima di accodare altre righe.|.
+      ENDIF.
+      RETURN.
+    ENDIF.
+    IF lv_status <> 'E'.
+      RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+        EXPORTING iv_text = |Stato richiesta MTE { rv_job_uuid } non ammesso al retry: { lv_status }.|.
+    ENDIF.
+
+    IF ls_existing_status-source_count <> lines( lt_keys )
+       OR ls_existing_status-amount <> CONV /eacm/job_mte-amount( is_group-amount ).
+      RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+        EXPORTING iv_text = |Il gruppo MTE differisce dalla richiesta { rv_job_uuid } in errore per numero righe o importo: ripristinare la selezione originale prima del retry.|.
+    ENDIF.
+
+    " Non riutilizzare la testata E per una sola parte del vecchio documento.
+    " Il riferimento contabile deve continuare a identificare tutte le sue righe.
+    SELECT * FROM /eacm/job_mtesrc
+      WHERE job_uuid = @rv_job_uuid
+      INTO TABLE @DATA(lt_existing_keys).
+    LOOP AT lt_existing_keys INTO DATA(ls_existing_key).
+      IF NOT line_exists( lt_keys[
+        bukrs = ls_existing_key-bukrs vkorg = ls_existing_key-vkorg
+        vtweg = ls_existing_key-vtweg zclpr = ls_existing_key-zclpr
+        vbeln = ls_existing_key-vbeln posnr = ls_existing_key-posnr
+        zcdaz = ls_existing_key-zcdaz zidag = ls_existing_key-zidag
+        zidfs = ls_existing_key-zidfs zamcf = ls_existing_key-zamcf ] ).
+        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+          EXPORTING iv_text = |Retry MTE incompleto per richiesta { rv_job_uuid }: manca { ls_existing_key-vbeln }/{ ls_existing_key-posnr }. Selezionare tutte le righe e ripristinare il raggruppamento originale.|.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD get_posting_agent_type_range.
+    DATA lt_agent_types TYPE STANDARD TABLE OF /eacm/zpr02-ztpag WITH EMPTY KEY.
+
+    IF it_requested_range IS INITIAL.
+      SELECT DISTINCT ztpag
+        FROM /eacm/zpr02
+        WHERE zcont = 'X'
+        INTO TABLE @lt_agent_types.
+    ELSE.
+      SELECT DISTINCT ztpag
+        FROM /eacm/zpr02
+        WHERE zcont = 'X'
+          AND ztpag IN @it_requested_range
+        INTO TABLE @lt_agent_types.
+    ENDIF.
+
+    LOOP AT lt_agent_types INTO DATA(lv_agent_type).
+      APPEND VALUE #(
+        sign   = 'I'
+        option = 'EQ'
+        low    = lv_agent_type ) TO rt_agent_type_range.
+    ENDLOOP.
+
+    "Legacy CHECK_RANGE: un range vuoto deve selezionare soltanto il valore iniziale.
+    IF rt_agent_type_range IS INITIAL.
+      APPEND VALUE #(
+        sign   = 'I'
+        option = 'EQ' ) TO rt_agent_type_range.
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD mark_source_rows_posted.
+    DATA(ls_group) = build_group_from_status( is_status ).
+    DATA(ls_selection) = VALUE ty_selection(
+      posting_date = is_status-budat ).
+    mark_group_posted(
+      is_selection = ls_selection
+      is_group     = ls_group ).
+  ENDMETHOD.
+
+
+  METHOD mark_status_accounted.
+    DATA lv_now TYPE /eacm/job_mte-changed_at.
+    GET TIME STAMP FIELD lv_now.
+    mark_source_rows_posted( is_status ).
+    UPDATE /eacm/job_mte
+      SET status       = 'C',
+          belnr        = @iv_accounting_document,
+          belnr_gjahr  = @iv_fiscal_year,
+          changed_by   = @sy-uname,
+          changed_at   = @lv_now,
+          last_message = @iv_message
+      WHERE job_uuid = @is_status-job_uuid.
+  ENDMETHOD.
+
+
+  METHOD mark_status_error.
+    DATA lv_now TYPE /eacm/job_mte-changed_at.
+    DATA(lv_message) = iv_message.
+    IF strlen( lv_message ) > 500.
+      lv_message = substring( val = lv_message off = 0 len = 497 ) && `...`.
+    ENDIF.
+    GET TIME STAMP FIELD lv_now.
+    UPDATE /eacm/job_mte
+      SET status       = 'E',
+          changed_by   = @sy-uname,
+          changed_at   = @lv_now,
+          last_message = @lv_message
+      WHERE job_uuid = @is_status-job_uuid.
+  ENDMETHOD.
+
+
+  METHOD mark_status_in_process.
+    DATA lv_now TYPE /eacm/job_mte-changed_at.
+    GET TIME STAMP FIELD lv_now.
+    UPDATE /eacm/job_mte
+      SET status       = 'W',
+          changed_by   = @sy-uname,
+          changed_at   = @lv_now,
+          last_message = 'Contabilizzazione MTE in elaborazione'
+      WHERE job_uuid = @is_status-job_uuid.
   ENDMETHOD.
 
 
@@ -1736,54 +2140,45 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
   ENDMETHOD.
 
 
-  METHOD build_status_from_group.
-    DATA lv_uuid_c32 TYPE sysuuid_c32.
-
+  METHOD read_existing_document.
     TRY.
-        cl_system_uuid=>convert_uuid_x16_static(
-          EXPORTING uuid     = iv_job_uuid
-          IMPORTING uuid_c32 = lv_uuid_c32 ).
-      CATCH cx_uuid_error INTO DATA(lx_uuid).
-        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-          EXPORTING iv_text = lx_uuid->get_text( ).
+        DATA(lo_reader) = NEW /eacm/cl_api_acct_doc_read(
+          i_servide_id = /eacm/cl_api_acct_doc_read=>mapp_service_id ).
+        DATA(ls_map) = lo_reader->read_document_map(
+          iv_sender_logical_system      = ''
+          iv_sender_company_code        = iv_bukrs
+          iv_sender_accounting_document = iv_xblnr
+          iv_sender_fiscal_year         = |{ iv_gjahr }| ).
+        rs_document = VALUE #(
+          exists              = xsdbool( ls_map-AccountingDocument IS NOT INITIAL )
+          accounting_document = ls_map-AccountingDocument
+          fiscal_year         = ls_map-FiscalYear ).
+      CATCH /eacm/cx_api_error cx_sy_itab_line_not_found.
+        CLEAR rs_document.
     ENDTRY.
+  ENDMETHOD.
 
-    rs_status = VALUE #(
-      job_uuid              = iv_job_uuid
-      status                = 'I'
-      bukrs                 = is_group-company_code
-      vkorg                 = is_group-sales_org
-      vtweg                 = is_group-distribution_chan
-      zclpr                 = is_group-commission_class
-      zcdaz                 = is_group-agent
-      ztpag                 = is_group-payment_type
-      waers                 = is_group-currency
-      lifnr                 = is_group-supplier
-      zamcf                 = is_group-facsimile_period
-      zidfs                 = is_group-facsimile_progressive
-      bldat                 = is_selection-document_date
-      budat                 = is_selection-posting_date
-      blart                 = COND #( WHEN is_selection-accounting_document_type IS INITIAL
-                                      THEN gc_default_blart
-                                      ELSE is_selection-accounting_document_type )
-      use_doc_rate          = is_selection-use_document_date_rate
-      assignment_rule       = is_selection-assignment_rule
-      assignment_reference  = is_group-assignment_number
-      text_rule             = is_selection-text_rule
-      item_text             = is_group-item_text
-      business_area         = is_group-business_area
-      cost_center           = is_group-assignment-cost_center
-      order_number          = is_group-assignment-order_number
-      profit_center         = is_group-assignment-profit_center
-      accrual_account       = is_group-accounts-accrual_account
-      accrual_special_gl    = is_group-accounts-accrual_special_gl
-      maturity_account      = is_group-accounts-maturity_account
-      maturity_special_gl   = is_group-accounts-maturity_special_gl
-      tax_code              = is_group-accounts-tax_code
-      amount                = is_group-amount
-      source_count          = lines( is_group-source_rows )
-      xblnr                 = lv_uuid_c32(16)
-      xblnr_gjahr           = is_selection-posting_date(4) ).
+
+  METHOD recover_in_process_status.
+    DATA(ls_document) = read_existing_document(
+      iv_bukrs = is_status-bukrs
+      iv_gjahr = is_status-xblnr_gjahr
+      iv_xblnr = is_status-xblnr ).
+
+    IF ls_document-exists = abap_true.
+      mark_status_accounted(
+        is_status              = is_status
+        iv_message             = 'Documento contabile MTE gia esistente: stato recuperato senza nuova contabilizzazione'
+        iv_accounting_document = ls_document-accounting_document
+        iv_fiscal_year         = ls_document-fiscal_year ).
+      COMMIT WORK AND WAIT.
+      TRY.
+          /eacm/cl_api_log=>flush( ).
+        CATCH cx_root.
+          /eacm/cl_api_log=>discard( ).
+      ENDTRY.
+      rv_recovered = abap_true.
+    ENDIF.
   ENDMETHOD.
 
 
@@ -1837,386 +2232,4 @@ CLASS /eacm/cl_mte_posting IMPLEMENTATION.
       endif.
     ENDLOOP.
   ENDMETHOD.
-
-
-  METHOD find_group_job.
-    DATA lt_keys TYPE tt_source_key.
-    DATA lv_linked_count TYPE i.
-    DATA lv_existing_job_uuid TYPE sysuuid_x16.
-
-    LOOP AT is_group-source_rows INTO DATA(ls_source).
-      DATA(ls_key) = build_source_key( ls_source ).
-      INSERT ls_key INTO TABLE lt_keys.
-      IF sy-subrc <> 0.
-        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-          EXPORTING iv_text = |Chiave sorgente MTE duplicata nel gruppo per { ls_source-vbeln }/{ ls_source-posnr }: verificare la chiave e i tipi DDIC.|.
-      ENDIF.
-
-      CLEAR lv_existing_job_uuid.
-      SELECT SINGLE job_uuid
-        FROM /eacm/job_mtesrc
-        WHERE bukrs = @ls_key-bukrs
-          AND vkorg = @ls_key-vkorg
-          AND vtweg = @ls_key-vtweg
-          AND zclpr = @ls_key-zclpr
-          AND vbeln = @ls_key-vbeln
-          AND posnr = @ls_key-posnr
-          AND zcdaz = @ls_key-zcdaz
-          AND zidag = @ls_key-zidag
-          AND zidfs = @ls_key-zidfs
-          AND zamcf = @ls_key-zamcf
-          "ignoro i record "orfani"
-          AND job_uuid IN ( SELECT job_uuid FROM /eacm/job_mte )
-         INTO @lv_existing_job_uuid.
-      IF sy-subrc <> 0.
-        CONTINUE.
-      ENDIF.
-      IF lv_existing_job_uuid IS INITIAL.
-        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-          EXPORTING iv_text = |Collegamento MTE senza UUID per { ls_source-vbeln }/{ ls_source-posnr }.|.
-      ENDIF.
-      lv_linked_count += 1.
-      IF rv_job_uuid IS INITIAL.
-        rv_job_uuid = lv_existing_job_uuid.
-      ELSEIF rv_job_uuid <> lv_existing_job_uuid.
-        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-          EXPORTING iv_text = |Il gruppo MTE contiene richieste diverse ({ rv_job_uuid } e { lv_existing_job_uuid }), rilevate su { ls_source-vbeln }/{ ls_source-posnr }: ripristinare il raggruppamento originale prima del retry.|.
-      ENDIF.
-    ENDLOOP.
-
-    IF rv_job_uuid IS INITIAL.
-      RETURN.
-    ENDIF.
-
-    SELECT SINGLE *
-      FROM /eacm/job_mte
-      WHERE job_uuid = @rv_job_uuid
-      INTO @DATA(ls_existing_status).
-    IF sy-subrc <> 0.
-      RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-        EXPORTING iv_text = |Testata MTE { rv_job_uuid } non trovata per il gruppo selezionato.|.
-    ENDIF.
-
-    DATA(lv_status) = ls_existing_status-status.
-    IF lv_status = 'I' OR lv_status = 'W' OR lv_status = 'C'.
-      IF lv_linked_count <> lines( lt_keys ).
-        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-          EXPORTING iv_text = |Gruppo MTE parzialmente collegato alla richiesta { rv_job_uuid } in stato { lv_status }: completare o verificare la richiesta prima di accodare altre righe.|.
-      ENDIF.
-      RETURN.
-    ENDIF.
-    IF lv_status <> 'E'.
-      RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-        EXPORTING iv_text = |Stato richiesta MTE { rv_job_uuid } non ammesso al retry: { lv_status }.|.
-    ENDIF.
-
-    IF ls_existing_status-source_count <> lines( lt_keys )
-       OR ls_existing_status-amount <> CONV /eacm/job_mte-amount( is_group-amount ).
-      RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-        EXPORTING iv_text = |Il gruppo MTE differisce dalla richiesta { rv_job_uuid } in errore per numero righe o importo: ripristinare la selezione originale prima del retry.|.
-    ENDIF.
-
-    " Non riutilizzare la testata E per una sola parte del vecchio documento.
-    " Il riferimento contabile deve continuare a identificare tutte le sue righe.
-    SELECT * FROM /eacm/job_mtesrc
-      WHERE job_uuid = @rv_job_uuid
-      INTO TABLE @DATA(lt_existing_keys).
-    LOOP AT lt_existing_keys INTO DATA(ls_existing_key).
-      IF NOT line_exists( lt_keys[
-        bukrs = ls_existing_key-bukrs vkorg = ls_existing_key-vkorg
-        vtweg = ls_existing_key-vtweg zclpr = ls_existing_key-zclpr
-        vbeln = ls_existing_key-vbeln posnr = ls_existing_key-posnr
-        zcdaz = ls_existing_key-zcdaz zidag = ls_existing_key-zidag
-        zidfs = ls_existing_key-zidfs zamcf = ls_existing_key-zamcf ] ).
-        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-          EXPORTING iv_text = |Retry MTE incompleto per richiesta { rv_job_uuid }: manca { ls_existing_key-vbeln }/{ ls_existing_key-posnr }. Selezionare tutte le righe e ripristinare il raggruppamento originale.|.
-      ENDIF.
-    ENDLOOP.
-  ENDMETHOD.
-
-
-  METHOD build_source_key.
-    " Ricerca e inserimento devono usare le stesse conversioni DDIC.
-    rs_key = VALUE #(
-      bukrs = is_source-bukrs vkorg = is_source-vkorg
-      vtweg = is_source-vtweg zclpr = is_source-zclpr
-      vbeln = is_source-vbeln posnr = is_source-posnr
-      zcdaz = is_source-zcdaz zidag = is_source-zidag
-      zidfs = is_source-zidfs zamcf = is_source-zamcf ).
-  ENDMETHOD.
-
-
-  METHOD resolve_group_jobs.
-    DATA lt_used_jobs TYPE SORTED TABLE OF sysuuid_x16 WITH UNIQUE KEY table_line.
-    DATA lt_used_keys TYPE tt_source_key.
-
-    LOOP AT it_groups INTO DATA(ls_group).
-      DATA(lv_job_uuid) = find_group_job( ls_group ).
-      LOOP AT ls_group-source_rows INTO DATA(ls_source).
-        DATA(ls_key) = build_source_key( ls_source ).
-        INSERT ls_key INTO TABLE lt_used_keys.
-        IF sy-subrc <> 0.
-          RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-            EXPORTING iv_text = |La riga MTE { ls_source-vbeln }/{ ls_source-posnr } compare in piu gruppi: verificare la chiave sorgente prima del retry.|.
-        ENDIF.
-      ENDLOOP.
-      IF lv_job_uuid IS NOT INITIAL.
-        INSERT lv_job_uuid INTO TABLE lt_used_jobs.
-        IF sy-subrc <> 0.
-          RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
-            EXPORTING iv_text = |La richiesta MTE { lv_job_uuid } appartiene a piu gruppi: ripristinare il raggruppamento originale prima del retry.|.
-        ENDIF.
-      ENDIF.
-      APPEND lv_job_uuid TO rt_jobs.
-    ENDLOOP.
-  ENDMETHOD.
-
-
-  METHOD build_group_from_status.
-    rs_group = VALUE #(
-      company_code          = is_status-bukrs
-      sales_org             = is_status-vkorg
-      distribution_chan     = is_status-vtweg
-      commission_class      = is_status-zclpr
-      agent                 = is_status-zcdaz
-      payment_type          = is_status-ztpag
-      currency              = is_status-waers
-      supplier              = is_status-lifnr
-      facsimile_period      = is_status-zamcf
-      facsimile_progressive = is_status-zidfs
-      business_area         = is_status-business_area
-      assignment_number     = is_status-assignment_reference
-      item_text             = is_status-item_text
-      amount                = is_status-amount ).
-
-    rs_group-accounts-accrual_account = is_status-accrual_account.
-    rs_group-accounts-accrual_special_gl = is_status-accrual_special_gl.
-    rs_group-accounts-maturity_account = is_status-maturity_account.
-    rs_group-accounts-maturity_special_gl = is_status-maturity_special_gl.
-    rs_group-accounts-tax_code = is_status-tax_code.
-    rs_group-assignment-business_area = is_status-business_area.
-    rs_group-assignment-cost_center = is_status-cost_center.
-    rs_group-assignment-order_number = is_status-order_number.
-    rs_group-assignment-profit_center = is_status-profit_center.
-
-    SELECT *
-      FROM /eacm/job_mtesrc
-      WHERE job_uuid = @is_status-job_uuid
-      INTO TABLE @DATA(lt_source_keys).
-
-    LOOP AT lt_source_keys INTO DATA(ls_key).
-*      SELECT SINGLE *
-      SELECT  *
-        FROM /eacm/zprdp
-        WHERE bukrs = @ls_key-bukrs
-          AND vkorg = @ls_key-vkorg
-          AND vtweg = @ls_key-vtweg
-          AND zclpr = @ls_key-zclpr
-          AND vbeln = @ls_key-vbeln
-          AND posnr = @ls_key-posnr
-          AND zcdaz = @ls_key-zcdaz
-          AND zidag = @ls_key-zidag
-          AND zidfs = @ls_key-zidfs
-          AND zamcf = @ls_key-zamcf
-        ORDER BY bukrs
-        INTO @DATA(ls_source)
-        UP TO 1 ROWS.
-      ENDSELECT.
-      IF sy-subrc = 0.
-        APPEND ls_source TO rs_group-source_rows.
-      ENDIF.
-    ENDLOOP.
-  ENDMETHOD.
-
-
-  METHOD mark_status_in_process.
-    DATA lv_now TYPE /eacm/job_mte-changed_at.
-    GET TIME STAMP FIELD lv_now.
-    UPDATE /eacm/job_mte
-      SET status       = 'W',
-          changed_by   = @sy-uname,
-          changed_at   = @lv_now,
-          last_message = 'Contabilizzazione MTE in elaborazione'
-      WHERE job_uuid = @is_status-job_uuid.
-  ENDMETHOD.
-
-
-  METHOD mark_status_accounted.
-    DATA lv_now TYPE /eacm/job_mte-changed_at.
-    GET TIME STAMP FIELD lv_now.
-    mark_source_rows_posted( is_status ).
-    UPDATE /eacm/job_mte
-      SET status       = 'C',
-          belnr        = @iv_accounting_document,
-          belnr_gjahr  = @iv_fiscal_year,
-          changed_by   = @sy-uname,
-          changed_at   = @lv_now,
-          last_message = @iv_message
-      WHERE job_uuid = @is_status-job_uuid.
-  ENDMETHOD.
-
-
-  METHOD mark_status_error.
-    DATA lv_now TYPE /eacm/job_mte-changed_at.
-    DATA(lv_message) = iv_message.
-    IF strlen( lv_message ) > 500.
-      lv_message = substring( val = lv_message off = 0 len = 497 ) && `...`.
-    ENDIF.
-    GET TIME STAMP FIELD lv_now.
-    UPDATE /eacm/job_mte
-      SET status       = 'E',
-          changed_by   = @sy-uname,
-          changed_at   = @lv_now,
-          last_message = @lv_message
-      WHERE job_uuid = @is_status-job_uuid.
-  ENDMETHOD.
-
-
-  METHOD mark_source_rows_posted.
-    DATA(ls_group) = build_group_from_status( is_status ).
-    DATA(ls_selection) = VALUE ty_selection(
-      posting_date = is_status-budat ).
-    mark_group_posted(
-      is_selection = ls_selection
-      is_group     = ls_group ).
-  ENDMETHOD.
-
-
-  METHOD recover_in_process_status.
-    DATA(ls_document) = read_existing_document(
-      iv_bukrs = is_status-bukrs
-      iv_gjahr = is_status-xblnr_gjahr
-      iv_xblnr = is_status-xblnr ).
-
-    IF ls_document-exists = abap_true.
-      mark_status_accounted(
-        is_status              = is_status
-        iv_message             = 'Documento contabile MTE gia esistente: stato recuperato senza nuova contabilizzazione'
-        iv_accounting_document = ls_document-accounting_document
-        iv_fiscal_year         = ls_document-fiscal_year ).
-      COMMIT WORK AND WAIT.
-      TRY.
-          /eacm/cl_api_log=>flush( ).
-        CATCH cx_root.
-          /eacm/cl_api_log=>discard( ).
-      ENDTRY.
-      rv_recovered = abap_true.
-    ENDIF.
-  ENDMETHOD.
-
-
-  METHOD read_existing_document.
-    TRY.
-        DATA(lo_reader) = NEW /eacm/cl_api_acct_doc_read(
-          i_servide_id = /eacm/cl_api_acct_doc_read=>mapp_service_id ).
-        DATA(ls_map) = lo_reader->read_document_map(
-          iv_sender_logical_system      = ''
-          iv_sender_company_code        = iv_bukrs
-          iv_sender_accounting_document = iv_xblnr
-          iv_sender_fiscal_year         = |{ iv_gjahr }| ).
-        rs_document = VALUE #(
-          exists              = xsdbool( ls_map-AccountingDocument IS NOT INITIAL )
-          accounting_document = ls_map-AccountingDocument
-          fiscal_year         = ls_map-FiscalYear ).
-      CATCH /eacm/cx_api_error cx_sy_itab_line_not_found.
-        CLEAR rs_document.
-    ENDTRY.
-  ENDMETHOD.
-
-
-  METHOD build_error_message.
-    LOOP AT it_result INTO DATA(ls_message)
-      WHERE type = 'E'
-         OR type = 'A'
-         OR type = 'X'.
-      CHECK ls_message-message_text IS NOT INITIAL.
-      rv_message = COND #(
-        WHEN rv_message IS INITIAL
-        THEN ls_message-message_text
-        ELSE |{ rv_message }; { ls_message-message_text }| ).
-    ENDLOOP.
-
-    IF rv_message IS INITIAL.
-      rv_message = 'Contabilizzazione MTE terminata con errori.'.
-    ELSEIF strlen( rv_message ) > 500.
-      rv_message = substring( val = rv_message off = 0 len = 497 ) && `...`.
-    ENDIF.
-  ENDMETHOD.
-
-
-  METHOD build_exception_message.
-    DATA lo_error TYPE REF TO cx_root.
-    lo_error = ix_error.
-
-    WHILE lo_error IS BOUND.
-      DATA(lo_type) = cl_abap_typedescr=>describe_by_object_ref( lo_error ).
-      lo_error->get_source_position(
-        IMPORTING
-          program_name = DATA(lv_program)
-          include_name = DATA(lv_include)
-          source_line  = DATA(lv_line) ).
-      DATA(lv_origin) = COND string(
-        WHEN lv_include IS INITIAL THEN lv_program
-        ELSE lv_include ).
-      DATA(lv_location) = |{ lo_type->absolute_name } in { lv_origin }:{ lv_line }|.
-      rv_message = COND #(
-        WHEN rv_message IS INITIAL
-        THEN |User { sy-uname }; { lv_location }|
-        ELSE |{ rv_message }; { lv_location }| ).
-
-      IF lo_error IS INSTANCE OF /eacm/cx_api_error.
-        DATA(lx_api_error) = CAST /eacm/cx_api_error( lo_error ).
-        IF lx_api_error->mv_context IS NOT INITIAL
-           AND ( rv_message IS INITIAL
-                 OR rv_message NS lx_api_error->mv_context ).
-          rv_message = COND #(
-            WHEN rv_message IS INITIAL
-            THEN lx_api_error->mv_context
-            ELSE |{ rv_message }; { lx_api_error->mv_context }| ).
-        ENDIF.
-      ENDIF.
-
-      DATA(lv_text) = lo_error->get_text( ).
-      IF lv_text IS NOT INITIAL
-         AND ( rv_message IS INITIAL OR rv_message NS lv_text ).
-        rv_message = COND #(
-          WHEN rv_message IS INITIAL
-          THEN lv_text
-          ELSE |{ rv_message }; { lv_text }| ).
-      ENDIF.
-
-      "Il testo lungo puo contenere il dettaglio anche nelle eccezioni PREVIOUS.
-      DATA(lv_longtext) = lo_error->get_longtext( ).
-      REPLACE ALL OCCURRENCES OF cl_abap_char_utilities=>newline
-        IN lv_longtext WITH ` `.
-      REPLACE ALL OCCURRENCES OF cl_abap_char_utilities=>cr_lf
-        IN lv_longtext WITH ` `.
-      CONDENSE lv_longtext.
-
-      IF lv_longtext IS NOT INITIAL
-         AND lv_longtext <> lv_text
-         AND ( rv_message IS INITIAL OR rv_message NS lv_longtext ).
-        rv_message = COND #(
-          WHEN rv_message IS INITIAL
-          THEN lv_longtext
-          ELSE |{ rv_message }; { lv_longtext }| ).
-      ENDIF.
-
-      lo_error = lo_error->previous.
-    ENDWHILE.
-
-    IF rv_message IS INITIAL.
-      rv_message = 'Eccezione non identificata durante la contabilizzazione MTE.'.
-    ENDIF.
-  ENDMETHOD.
-
-
-  ENDCLASS.
-
-
-
-
-
-
-
-
+ENDCLASS.

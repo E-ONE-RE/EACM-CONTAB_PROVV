@@ -346,13 +346,16 @@ CLASS /EACM/CL_MDE_POSTING IMPLEMENTATION.
 
     LOOP AT lt_groups INTO DATA(ls_group).
       IF is_selection-test_run = abap_true.
-        append_message(
-          EXPORTING
-            iv_type = gc_msg_success
-            iv_text = |Simulazione MDE: agente { ls_group-agent }, importo { ls_group-amount } { ls_group-currency }, righe { lines( ls_group-source_rows ) }.|
-            iv_agent = ls_group-agent
-          CHANGING
-            ct_result = rt_result ).
+        APPEND VALUE #(
+          type         = gc_msg_success
+          message_text = |Simulazione MDE: agente { ls_group-agent }, importo { ls_group-amount } { ls_group-currency }, righe { lines( ls_group-source_rows ) }.|
+          company_code = ls_group-company_code
+          sales_org    = ls_group-sales_org
+          agent        = ls_group-agent
+          currency     = ls_group-currency
+          amount       = ls_group-amount
+          source_count = lines( ls_group-source_rows )
+        ) TO rt_result.
         CONTINUE.
       ENDIF.
 **************
@@ -1727,7 +1730,3 @@ CLASS /EACM/CL_MDE_POSTING IMPLEMENTATION.
       agent = iv_agent ) TO ct_result.
   ENDMETHOD.
 ENDCLASS.
-
-
-
-

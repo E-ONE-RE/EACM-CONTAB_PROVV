@@ -1,0 +1,4 @@
+@EndUserText.label: 'Esiti test MDE/MTE'
+define service /EACM/UI_TESTRESULT {
+  expose /EACM/C_TESTRESULT as TestResults;
+}

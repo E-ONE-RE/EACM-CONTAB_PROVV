@@ -12,7 +12,7 @@ define root view entity /EACM/C_JOB_MDE
   as projection on /EACM/R_JOB_MDE
   association [1..1] to /EACM/R_JOB_MDE as _BaseEntity on $projection.JobUUID = _BaseEntity.JobUUID
 {
-  
+     
   key JobUUID,
 
   Status,

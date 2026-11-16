@@ -64,7 +64,7 @@
       <ABAP_LANGUAGE_VERSION>5</ABAP_LANGUAGE_VERSION>
      </item>
     </BUCAPP>
-    <PUBLISH_STATUS>p</PUBLISH_STATUS>
+    <PUBLISH_STATUS>u</PUBLISH_STATUS>
     <PLUGIN_CONFIG>
      <item>
       <UI_OBJECT>ext_app_rtypes_available</UI_OBJECT>

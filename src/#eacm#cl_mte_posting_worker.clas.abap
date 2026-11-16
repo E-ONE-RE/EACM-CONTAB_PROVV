@@ -24,7 +24,10 @@ CLASS /eacm/cl_mte_posting_worker DEFINITION
       RETURNING VALUE(rv_message) TYPE string.
 ENDCLASS.
 
-CLASS /eacm/cl_mte_posting_worker IMPLEMENTATION.
+
+
+CLASS /EACM/CL_MTE_POSTING_WORKER IMPLEMENTATION.
+
 
   METHOD run_pending.
     DATA lv_processed TYPE i.
@@ -70,7 +73,7 @@ CLASS /eacm/cl_mte_posting_worker IMPLEMENTATION.
 
       " Legge l'esito gia salvato, senza cambiare PROCESS_STATUS.
       IF lo_log IS BOUND.
-        SELECT SINGLE * FROM /eacm/job_mte
+        SELECT SINGLE * FROM /eacm/job_mte "#EC CI_ALL_FIELDS_NEEDED
           WHERE job_uuid = @ls_status-job_uuid
           INTO @DATA(ls_final_status).
         IF sy-subrc = 0.
@@ -91,6 +94,7 @@ CLASS /eacm/cl_mte_posting_worker IMPLEMENTATION.
 
     save_log( lo_log ).
   ENDMETHOD.
+
 
   METHOD build_exception_message.
     DATA lo_error TYPE REF TO cx_root.
@@ -186,6 +190,8 @@ CLASS /eacm/cl_mte_posting_worker IMPLEMENTATION.
     ENDIF.
     COMMIT WORK AND WAIT.
   ENDMETHOD.
+
+
   METHOD add_status_to_log.
     IF io_log IS NOT BOUND.
       RETURN.
@@ -201,6 +207,7 @@ CLASS /eacm/cl_mte_posting_worker IMPLEMENTATION.
         DATA(msg) = lo_cxb_ali->get_text( ).
     ENDTRY.
   ENDMETHOD.
+
 
 METHOD add_error_to_log.
 
@@ -233,11 +240,12 @@ METHOD add_error_to_log.
         lv_offset += lv_chunk_length.
       ENDWHILE.
 
-    CATCH cx_bali_runtime INTO DATA(lx_bali).
+    CATCH cx_bali_runtime INTO DATA(lx_bali)    ##NO_HANDLER.
       " Il logging non deve mascherare l'errore di contabilizzazione.
   ENDTRY.
 
 ENDMETHOD.
+
 
   METHOD save_log.
 
@@ -258,4 +266,3 @@ ENDMETHOD.
 
   ENDMETHOD.
 ENDCLASS.
-

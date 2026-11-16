@@ -15,6 +15,11 @@ CLASS lhc_I_CONTMTE DEFINITION INHERITING FROM cl_abap_behavior_handler.
     METHODS postmtedirect FOR MODIFY
       IMPORTING keys FOR ACTION /eacm/i_contmte~postmtedirect RESULT result.
 
+    METHODS GetDefaultsForMte FOR READ
+      IMPORTING keys FOR FUNCTION /eacm/i_contmte~GetDefaultsForMte RESULT result.
+    METHODS GetDefaultsForMteDirect FOR READ
+      IMPORTING keys FOR FUNCTION /eacm/i_contmte~GetDefaultsForMteDirect RESULT result.
+
     METHODS build_selection
       IMPORTING
         is_param TYPE /eacm/a_mte_post_input
@@ -36,6 +41,22 @@ CLASS lhc_I_CONTMTE IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD lock.
+  ENDMETHOD.
+
+  METHOD GetDefaultsForMte.
+    LOOP AT keys INTO DATA(key).
+      APPEND VALUE #( %cid = key-%cid
+        %param = VALUE #( TestRun = abap_true TestWithJob = abap_false
+          UseDocumentDateRate = abap_false ) ) TO result.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD GetDefaultsForMteDirect.
+    LOOP AT keys INTO DATA(key).
+      APPEND VALUE #( %cid = key-%cid
+        %param = VALUE #( TestRun = abap_true TestWithJob = abap_false
+          UseDocumentDateRate = abap_false ) ) TO result.
+    ENDLOOP.
   ENDMETHOD.
 
   METHOD build_selection.
@@ -63,7 +84,7 @@ CLASS lhc_I_CONTMTE IMPLEMENTATION.
       APPEND VALUE #(
         sign   = 'I'
         option = 'EQ'
-        low    = is_param-AgentType ) TO rs_selection-payment_type_range.
+        low    = is_param-AgentType ) TO rs_selection-agent_type_range.
     ENDIF.
 
     IF is_param-SalesOrganization IS NOT INITIAL.
@@ -131,6 +152,7 @@ METHOD PostMte.
   DATA lv_enqueued_total TYPE i.
 
   /eacm/cl_mte_posting_request=>clear_pending( ).
+  /eacm/cl_mte_test_request=>clear_pending( ).
 
   LOOP AT keys ASSIGNING FIELD-SYMBOL(<key>).
     DATA(ls_selection) = build_selection(
@@ -183,7 +205,35 @@ METHOD PostMte.
       CONTINUE.
     ENDIF.
 
+    IF <key>-%param-TestWithJob = abap_true.
+      TRY.
+          DATA(lv_test_uuid) = /eacm/cl_mte_test_request=>enqueue( ls_selection ).
+          DATA(lv_test_message) = |Test MTE accodato: { lv_test_uuid }. Il job verra pianificato al salvataggio. Conservare questo identificativo per consultare gli esiti.|.
+          APPEND VALUE #( %cid = <key>-%cid
+            %msg = new_message_with_text(
+              severity = if_abap_behv_message=>severity-information
+              text = lv_test_message ) ) TO reported-/eacm/i_contmte.
+          APPEND VALUE #( %cid = <key>-%cid
+            %param = VALUE #( Preview = abap_true MessageType = 'S'
+              MessageText = lv_test_message PostedRows = 0
+              ErrorCount = 0 WarningCount = 0 ) ) TO result.
+        CATCH cx_root INTO DATA(lx_test).
+          APPEND VALUE #( %cid = <key>-%cid ) TO failed-/eacm/i_contmte.
+          APPEND VALUE #( %cid = <key>-%cid
+            %msg = new_message_with_text(
+              severity = if_abap_behv_message=>severity-error
+              text = lx_test->get_text( ) ) ) TO reported-/eacm/i_contmte.
+          APPEND VALUE #( %cid = <key>-%cid
+            %param = VALUE #( Preview = abap_true MessageType = 'E'
+              MessageText = lx_test->get_text( ) PostedRows = 0
+              ErrorCount = 1 WarningCount = 0 ) ) TO result.
+      ENDTRY.
+      CONTINUE.
+    ENDIF.
+
+    "Test sincrono: messaggi immediati, nessuna richiesta test persistita.
     DATA lt_posting_result TYPE /eacm/cl_mte_posting=>tt_result.
+    CLEAR lt_posting_result.
 
     TRY.
         lt_posting_result = lo_posting->run( ls_selection ).
@@ -270,6 +320,34 @@ METHOD PostMteDirect.
     DATA(ls_selection) = build_selection(
       is_param = <key>-%param
       iv_defer_status_update = abap_true ).
+
+    IF ls_selection-test_run = abap_true.
+      IF <key>-%param-TestWithJob = abap_true.
+        TRY.
+            DATA(lv_test_uuid) = /eacm/cl_mte_test_request=>enqueue( ls_selection ).
+            DATA(lv_test_message) = |Test MTE accodato: { lv_test_uuid }. Il job verra pianificato al salvataggio. Conservare questo identificativo per consultare gli esiti.|.
+            APPEND VALUE #( %cid = <key>-%cid
+              %msg = new_message_with_text(
+                severity = if_abap_behv_message=>severity-information
+                text = lv_test_message ) ) TO reported-/eacm/i_contmte.
+            APPEND VALUE #( %cid = <key>-%cid
+              %param = VALUE #( Preview = abap_true MessageType = 'S'
+                MessageText = lv_test_message PostedRows = 0
+                ErrorCount = 0 WarningCount = 0 ) ) TO result.
+          CATCH cx_root INTO DATA(lx_test).
+            APPEND VALUE #( %cid = <key>-%cid ) TO failed-/eacm/i_contmte.
+            APPEND VALUE #( %cid = <key>-%cid
+              %msg = new_message_with_text(
+                severity = if_abap_behv_message=>severity-error
+                text = lx_test->get_text( ) ) ) TO reported-/eacm/i_contmte.
+            APPEND VALUE #( %cid = <key>-%cid
+              %param = VALUE #( Preview = abap_true MessageType = 'E'
+                MessageText = lx_test->get_text( ) PostedRows = 0
+                ErrorCount = 1 WarningCount = 0 ) ) TO result.
+        ENDTRY.
+        CONTINUE.
+      ENDIF.
+    ENDIF.
 
     DATA lt_posting_result TYPE /eacm/cl_mte_posting=>tt_result.
     CLEAR lt_posting_result.
@@ -397,18 +475,17 @@ CLASS lsc_I_CONTMTE IMPLEMENTATION.
 
   METHOD save.
     /eacm/cl_mte_posting_request=>save_pending( ).
+    /eacm/cl_mte_test_request=>save_pending( ).
   ENDMETHOD.
 
   METHOD cleanup.
     /eacm/cl_mte_posting_request=>clear_pending( ).
+    /eacm/cl_mte_test_request=>clear_pending( ).
   ENDMETHOD.
 
   METHOD cleanup_finalize.
     /eacm/cl_mte_posting_request=>clear_pending( ).
+    /eacm/cl_mte_test_request=>clear_pending( ).
   ENDMETHOD.
 
 ENDCLASS.
-
-
-
-

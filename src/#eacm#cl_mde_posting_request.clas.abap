@@ -37,7 +37,9 @@ CLASS /eacm/cl_mde_posting_request DEFINITION
 ENDCLASS.
 
 
-CLASS /eacm/cl_mde_posting_request IMPLEMENTATION.
+
+CLASS /EACM/CL_MDE_POSTING_REQUEST IMPLEMENTATION.
+
 
   METHOD enqueue.
     DATA(lo_service) = NEW /eacm/cl_mde_posting( ).
@@ -126,4 +128,3 @@ CLASS /eacm/cl_mde_posting_request IMPLEMENTATION.
     ENDTRY.
   ENDMETHOD.
 ENDCLASS.
-
