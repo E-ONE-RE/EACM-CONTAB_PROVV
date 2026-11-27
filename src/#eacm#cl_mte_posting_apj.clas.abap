@@ -23,7 +23,8 @@ CLASS /EACM/CL_MTE_POSTING_APJ IMPLEMENTATION.
 
   METHOD if_apj_rt_run~execute.
     NEW /eacm/cl_mte_posting_worker( )->run_pending(
-      iv_max_requests = p_max ).
+      EXPORTING iv_max_requests = p_max
+      IMPORTING ev_already_running = DATA(lv_already_running) ).
 
     SELECT SINGLE @abap_true
       FROM /eacm/job_mte
@@ -32,7 +33,12 @@ CLASS /EACM/CL_MTE_POSTING_APJ IMPLEMENTATION.
 *         OR status = 'E'
       INTO @DATA(lv_more_requests).
 
-    IF lv_more_requests = abap_true.
+    SELECT SINGLE @abap_true FROM /eacm/mte_req
+      WHERE status = 'I'
+      INTO @DATA(lv_more_selections).
+
+    IF lv_already_running = abap_true
+       OR lv_more_requests = abap_true OR lv_more_selections = abap_true.
       TRY.
           /eacm/cl_mte_posting_request=>schedule_processing_job(
             iv_delay_seconds = 30 ).

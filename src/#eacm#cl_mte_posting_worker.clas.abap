@@ -6,7 +6,10 @@ CLASS /eacm/cl_mte_posting_worker DEFINITION
   PUBLIC SECTION.
     METHODS run_pending
       IMPORTING iv_max_requests TYPE i DEFAULT 20
-                iv_retry_errors TYPE abap_bool DEFAULT abap_false.
+                iv_retry_errors TYPE abap_bool DEFAULT abap_false
+      EXPORTING ev_already_running TYPE abap_bool
+                ev_message TYPE string
+      RAISING cx_apj_rt_content.
     METHODS add_status_to_log
       IMPORTING io_log TYPE REF TO if_bali_log
                 iv_text TYPE string.
@@ -16,6 +19,11 @@ CLASS /eacm/cl_mte_posting_worker DEFINITION
     METHODS save_log
       IMPORTING io_log TYPE REF TO if_bali_log.
   PRIVATE SECTION.
+    METHODS execute_pending
+      IMPORTING iv_max_requests TYPE i
+                iv_retry_errors TYPE abap_bool
+      RAISING cx_apj_rt_content.
+    METHODS log_worker_message IMPORTING iv_text TYPE string.
     METHODS mark_unhandled_error
       IMPORTING is_status TYPE /eacm/job_mte
                 iv_message TYPE string.
@@ -30,6 +38,72 @@ CLASS /EACM/CL_MTE_POSTING_WORKER IMPLEMENTATION.
 
 
   METHOD run_pending.
+    CLEAR: ev_already_running, ev_message.
+    DATA(lo_guard) = NEW /eacm/cl_posting_run_lock( iv_process = 'MTE' ).
+    DATA lv_acquired TYPE abap_bool.
+    TRY.
+        TEST-SEAM acquire_worker_lock.
+          lv_acquired = lo_guard->acquire( ).
+        END-TEST-SEAM.
+      CATCH /eacm/cx_eacm_posting INTO DATA(lx_lock).
+        RAISE EXCEPTION TYPE cx_apj_rt_content EXPORTING previous = lx_lock.
+    ENDTRY.
+    IF lv_acquired = abap_false.
+      ev_already_running = abap_true.
+      ev_message = 'Elaborazione MTE gia in corso; richieste mantenute in coda.'.
+      TEST-SEAM log_busy_worker.
+        log_worker_message( ev_message ).
+      END-TEST-SEAM.
+      RETURN.
+    ENDIF.
+
+    TRY.
+        "Il lock precede preparazione, letture, posting, stati e log.
+        TEST-SEAM execute_locked_pending.
+          execute_pending( iv_max_requests = iv_max_requests
+                           iv_retry_errors = iv_retry_errors ).
+        END-TEST-SEAM.
+      CATCH cx_root INTO DATA(lx_job).
+        "Non rilasciare il lock lasciando scritture locali non concluse.
+        ROLLBACK WORK.
+        TRY.
+            TEST-SEAM release_worker_lock_on_error.
+              lo_guard->release( ).
+            END-TEST-SEAM.
+          CATCH /eacm/cx_eacm_posting INTO DATA(lx_release_error).
+            RAISE EXCEPTION TYPE cx_apj_rt_content EXPORTING previous = lx_release_error.
+        ENDTRY.
+        RAISE EXCEPTION TYPE cx_apj_rt_content EXPORTING previous = lx_job.
+    ENDTRY.
+    TRY.
+        TEST-SEAM release_worker_lock.
+          lo_guard->release( ).
+        END-TEST-SEAM.
+      CATCH /eacm/cx_eacm_posting INTO DATA(lx_release).
+        RAISE EXCEPTION TYPE cx_apj_rt_content EXPORTING previous = lx_release.
+    ENDTRY.
+    ev_message = 'Elaborazione MTE terminata.'.
+  ENDMETHOD.
+
+  METHOD log_worker_message.
+    TRY.
+        DATA(lo_log) = cl_bali_log=>create_with_header(
+          header = cl_bali_header_setter=>create(
+            object = '/EACM/JOB_MTE' subobject = 'POSTING'
+            external_id = CONV #( 'WORKER_MTE' ) ) ).
+        add_status_to_log( io_log = lo_log iv_text = iv_text ).
+        save_log( lo_log ).
+      CATCH cx_bali_runtime ##NO_HANDLER.
+        "Messaggio disponibile anche nei parametri EXPORTING del worker.
+    ENDTRY.
+  ENDMETHOD.
+
+  METHOD execute_pending.
+    DATA lv_started_at TYPE /eacm/mte_req-changed_at.
+    GET TIME STAMP FIELD lv_started_at.
+    "La schermata ha salvato soltanto la selezione: prepararla qui.
+    /eacm/cl_mte_posting_request=>prepare_pending(
+      iv_max_requests = iv_max_requests ).
     DATA lv_processed TYPE i.
 
     SELECT *
@@ -92,6 +166,16 @@ CLASS /EACM/CL_MTE_POSTING_WORKER IMPLEMENTATION.
       lv_processed += 1.
     ENDLOOP.
 
+    "Aggiorna anche l'esito complessivo della selezione inviata dall'utente.
+    /eacm/cl_mte_posting_request=>refresh_statuses( ).
+
+    SELECT request_uuid, status, last_message FROM /eacm/mte_req
+      WHERE status = 'E' AND changed_at >= @lv_started_at
+      INTO TABLE @DATA(lt_preparation_errors).
+    LOOP AT lt_preparation_errors INTO DATA(ls_preparation_error).
+      add_error_to_log( io_log = lo_log
+        iv_text = |Richiesta { ls_preparation_error-request_uuid }: { ls_preparation_error-last_message }| ).
+    ENDLOOP.
     save_log( lo_log ).
   ENDMETHOD.
 

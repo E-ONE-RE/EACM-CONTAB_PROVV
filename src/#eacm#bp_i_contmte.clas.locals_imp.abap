@@ -149,7 +149,6 @@ CLASS lhc_I_CONTMTE IMPLEMENTATION.
 
 METHOD PostMte.
   DATA(lo_posting) = NEW /eacm/cl_mte_posting( ).
-  DATA lv_enqueued_total TYPE i.
 
   /eacm/cl_mte_posting_request=>clear_pending( ).
   /eacm/cl_mte_test_request=>clear_pending( ).
@@ -161,13 +160,8 @@ METHOD PostMte.
 
     IF ls_selection-test_run <> abap_true.
       TRY.
-          DATA(lv_enqueued_count) = /eacm/cl_mte_posting_request=>enqueue( ls_selection ).
-          lv_enqueued_total += lv_enqueued_count.
-
-          DATA(lv_queue_message) = COND string(
-            WHEN lv_enqueued_count > 0
-            THEN |Richieste MTE accodate: { lv_enqueued_count }. Il job verra pianificato al salvataggio.|
-            ELSE 'Nessuna richiesta MTE accodata: righe gia contabilizzate o gia in elaborazione.' ).
+          DATA(lv_request_uuid) = /eacm/cl_mte_posting_request=>enqueue_request( ls_selection ).
+          DATA(lv_queue_message) = |Richiesta MTE acquisita: { lv_request_uuid }. Preparazione e contabilizzazione tramite job. Esito in MTE_REQ.|.
 
           APPEND VALUE #(
             %cid = <key>-%cid
@@ -303,13 +297,6 @@ METHOD PostMte.
         WarningCount = lv_warning_count ) ) TO result.
   ENDLOOP.
 
-  IF lv_enqueued_total > 0.
-    APPEND VALUE #(
-      %msg = new_message_with_text(
-        severity = if_abap_behv_message=>severity-information
-        text     = |Application Job MTE pianificato tra 30 secondi al salvataggio. Richieste totali: { lv_enqueued_total }.| ) )
-      TO reported-/eacm/i_contmte.
-  ENDIF.
 ENDMETHOD.
 
 
@@ -356,12 +343,9 @@ METHOD PostMteDirect.
         IF ls_selection-test_run = abap_true.
           lt_posting_result = lo_posting->run( ls_selection ).
         ELSE.
-          DATA(lv_direct_count) =
-            /eacm/cl_mte_posting_request=>enqueue( ls_selection ).
-          DATA(lv_direct_message) = COND string(
-            WHEN lv_direct_count > 0
-            THEN |Richieste MTE accodate: { lv_direct_count }. Esito e documenti in JOB_MTE.|
-            ELSE 'Nessuna richiesta MTE da contabilizzare: righe gia contabilizzate o in elaborazione.' ).
+          DATA(lv_direct_uuid) =
+            /eacm/cl_mte_posting_request=>enqueue_request( ls_selection ).
+          DATA(lv_direct_message) = |Richiesta MTE acquisita: { lv_direct_uuid }. Preparazione e contabilizzazione tramite job. Esito in MTE_REQ.|.
           APPEND VALUE #(
             %cid = <key>-%cid
             %msg = new_message_with_text(
@@ -371,7 +355,7 @@ METHOD PostMteDirect.
             %cid = <key>-%cid
             %param = VALUE #(
               Preview      = abap_false
-              MessageType  = COND #( WHEN lv_direct_count > 0 THEN 'I' ELSE 'W' )
+              MessageType  = 'I'
               MessageText  = lv_direct_message
               PostedRows   = 0
               ErrorCount   = 0

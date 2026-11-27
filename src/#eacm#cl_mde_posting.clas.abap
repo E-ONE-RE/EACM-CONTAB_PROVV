@@ -48,6 +48,8 @@ CLASS /eacm/cl_mde_posting DEFINITION
       END OF ty_result,
       tt_result TYPE STANDARD TABLE OF ty_result WITH EMPTY KEY.
 
+    TYPES tt_job_status TYPE STANDARD TABLE OF /eacm/job_mde WITH EMPTY KEY.
+
     METHODS run
       IMPORTING is_selection TYPE ty_selection
       RETURNING VALUE(rt_result) TYPE tt_result.
@@ -71,6 +73,13 @@ CLASS /eacm/cl_mde_posting DEFINITION
     METHODS process_status
       IMPORTING is_status TYPE /eacm/job_mde
       RETURNING VALUE(rt_result) TYPE tt_result.
+
+    "Nessun COMMIT: coda, testate e sorgenti sono salvate dal job nella stessa LUW.
+    METHODS prepare_status_requests
+      IMPORTING is_selection TYPE ty_selection
+      EXPORTING ev_count TYPE i
+                et_status TYPE tt_job_status
+      RAISING /eacm/cx_eacm_posting.
 
   PRIVATE SECTION.
     TYPES:
@@ -122,7 +131,7 @@ CLASS /eacm/cl_mde_posting DEFINITION
         source_rows       TYPE tt_prdo,
       END OF ty_group,
       tt_group TYPE STANDARD TABLE OF ty_group WITH EMPTY KEY.
-    "Preparazione non simulata riutilizzata dalla stessa istanza nel save RAP.
+    "Cache per chiamanti legacy COUNT + ENQUEUE; la nuova UI non prepara i gruppi.
     DATA mt_prepared_groups TYPE tt_group.
     DATA ms_prepared_selection TYPE ty_selection.
     DATA mv_prepared TYPE abap_bool.
@@ -312,6 +321,12 @@ CLASS /EACM/CL_MDE_POSTING IMPLEMENTATION.
 
 
   METHOD run.
+    IF is_selection-test_run <> abap_true
+       AND /eacm/cl_posting_run_lock=>is_held( 'MDE' ) = abap_false.
+      APPEND VALUE #( type = 'E'
+        message_text = 'Contabilizzazione delle maturande non avviata. L''elaborazione definitiva deve essere eseguita dal job previsto. Contattare l''assistenza.' ) TO rt_result.
+      RETURN.
+    ENDIF.
     IF validate(
          EXPORTING is_selection = is_selection
          CHANGING  ct_result    = rt_result ) = abap_false.
@@ -1186,6 +1201,14 @@ CLASS /EACM/CL_MDE_POSTING IMPLEMENTATION.
 
 
   METHOD enqueue_status_requests.
+    DATA lt_status TYPE tt_job_status.
+    prepare_status_requests(
+      EXPORTING is_selection = is_selection
+      IMPORTING ev_count = rv_count et_status = lt_status ).
+  ENDMETHOD.
+
+
+  METHOD prepare_status_requests.
     DATA lt_result TYPE tt_result.
     DATA lv_now TYPE /eacm/job_mde-changed_at.
     DATA lv_exists TYPE abap_bool.
@@ -1223,7 +1246,7 @@ CLASS /EACM/CL_MDE_POSTING IMPLEMENTATION.
     ENDIF.
 
     ENDIF.
-    "Consuma la preparazione; i controlli sullo stato dei job restano nel save.
+    "Consuma la cache; la preparazione viene ora richiamata dal job.
     CLEAR: mv_prepared, mt_prepared_groups, ms_prepared_selection.
     GET TIME STAMP FIELD lv_now.
 
@@ -1291,7 +1314,11 @@ CLASS /EACM/CL_MDE_POSTING IMPLEMENTATION.
               changed_by            = @sy-uname,
               changed_at            = @lv_now,
               last_message          = @ls_status-last_message
-          WHERE job_uuid = @lv_job_uuid.
+          WHERE job_uuid = @lv_job_uuid AND status = 'E'.
+        IF sy-subrc <> 0.
+          RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+            EXPORTING iv_text = 'La richiesta MDE e cambiata durante il retry: ripetere la selezione.'.
+        ENDIF.
 
         DELETE FROM /eacm/job_mdesrc
           WHERE job_uuid = @lv_job_uuid.
@@ -1302,12 +1329,17 @@ CLASS /EACM/CL_MDE_POSTING IMPLEMENTATION.
         ls_status-changed_at = lv_now.
         ls_status-last_message = 'Richiesta MDE pronta per contabilizzazione'.
         INSERT /eacm/job_mde FROM @ls_status.
+        IF sy-subrc <> 0.
+          RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+            EXPORTING iv_text = 'Impossibile creare lo stato della richiesta MDE.'.
+        ENDIF.
       ENDIF.
 
       save_group_sources(
         iv_job_uuid = lv_job_uuid
         is_group    = ls_group ).
-      rv_count += 1.
+      APPEND ls_status TO et_status.
+      ev_count += 1.
     ENDLOOP.
   ENDMETHOD.
 
@@ -1397,6 +1429,11 @@ CLASS /EACM/CL_MDE_POSTING IMPLEMENTATION.
 
 
   METHOD process_status.
+    IF /eacm/cl_posting_run_lock=>is_held( 'MDE' ) = abap_false.
+      APPEND VALUE #( type = 'E'
+        message_text = 'Contabilizzazione delle maturande non avviata. L''elaborazione definitiva deve essere eseguita dal job previsto. Contattare l''assistenza.' ) TO rt_result.
+      RETURN.
+    ENDIF.
     IF is_status-status = 'C'.
       RETURN.
     ENDIF.
@@ -1545,6 +1582,10 @@ CLASS /EACM/CL_MDE_POSTING IMPLEMENTATION.
         job_uuid   = iv_job_uuid
         created_at = lv_now ).
       INSERT /eacm/job_mdesrc FROM @ls_source_status.
+      IF sy-subrc <> 0.
+        RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
+          EXPORTING iv_text = |Impossibile collegare la riga MDE { ls_source-vbeln }/{ ls_source-posnr } alla richiesta.|.
+      ENDIF.
     ENDLOOP.
   ENDMETHOD.
 

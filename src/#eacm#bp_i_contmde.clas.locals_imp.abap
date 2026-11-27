@@ -31,7 +31,6 @@ CLASS lhc_I_CONTMDE IMPLEMENTATION.
   ENDMETHOD.
   METHOD postmde.
     DATA(lo_posting) = NEW /eacm/cl_mde_posting( ).
-    DATA lv_enqueued_total TYPE i.
 
     /eacm/cl_mde_posting_request=>clear_pending( ).
     /eacm/cl_mde_test_request=>clear_pending( ).
@@ -86,13 +85,8 @@ CLASS lhc_I_CONTMDE IMPLEMENTATION.
 
       IF ls_selection-test_run <> abap_true.
         TRY.
-            DATA(lv_enqueued_count) = /eacm/cl_mde_posting_request=>enqueue( ls_selection ).
-            lv_enqueued_total += lv_enqueued_count.
-
-            DATA(lv_queue_message) = COND string(
-              WHEN lv_enqueued_count > 0
-              THEN |Richieste MDE accodate: { lv_enqueued_count }. Il job verra pianificato al salvataggio.|
-              ELSE 'Nessuna richiesta MDE accodata: righe gia contabilizzate o gia in elaborazione.' ).
+            DATA(lv_request_uuid) = /eacm/cl_mde_posting_request=>enqueue_request( ls_selection ).
+            DATA(lv_queue_message) = |Richiesta MDE acquisita: { lv_request_uuid }. Preparazione e contabilizzazione tramite job. Esito in MDE_REQ.|.
 
             APPEND VALUE #(
               %cid = <key>-%cid
@@ -224,13 +218,7 @@ CLASS lhc_I_CONTMDE IMPLEMENTATION.
           WarningCount = lv_warning_count ) ) TO result.
     ENDLOOP.
 
-    IF lv_enqueued_total > 0.
-      APPEND VALUE #(
-        %msg = new_message_with_text(
-          severity = if_abap_behv_message=>severity-information
-          text = |Application Job MDE pianificato tra 30 secondi al salvataggio. Richieste totali: { lv_enqueued_total }.| ) )
-        TO reported-ContMde.
-    ENDIF.
+
   ENDMETHOD.
 ENDCLASS.
 

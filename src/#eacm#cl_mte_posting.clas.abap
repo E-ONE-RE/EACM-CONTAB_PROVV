@@ -81,13 +81,16 @@ CLASS /eacm/cl_mte_posting DEFINITION
       RETURNING VALUE(rt_result) TYPE tt_result.
 
 
-  PRIVATE SECTION.
+    "Preparazione transazionale richiamata anche dalla coda in background.
+    "Non esegue COMMIT: il chiamante salva insieme coda e richieste contabili.
     METHODS prepare_status_requests
       IMPORTING is_selection TYPE ty_selection
       EXPORTING
         ev_count TYPE i
         et_status TYPE tt_job_status
       RAISING /eacm/cx_eacm_posting.
+
+  PRIVATE SECTION.
 
     TYPES:
       BEGIN OF ty_config,
@@ -151,7 +154,7 @@ CLASS /eacm/cl_mte_posting DEFINITION
       tt_group TYPE STANDARD TABLE OF ty_group WITH EMPTY KEY.
 
     TYPES tt_source_key TYPE SORTED TABLE OF /eacm/job_mtesrc
-      WITH UNIQUE KEY bukrs vkorg vtweg zclpr vbeln posnr zcdaz zidag zidfs zamcf.
+      WITH UNIQUE KEY bukrs vkorg vtweg zclpr vbeln posnr zcdaz zidag zidfs zamcf zidrg.
     TYPES tt_job_uuid TYPE STANDARD TABLE OF sysuuid_x16 WITH EMPTY KEY.
 
     TYPES:
@@ -354,6 +357,12 @@ CLASS /EACM/CL_MTE_POSTING IMPLEMENTATION.
 
 
   METHOD run.
+    IF is_selection-test_run <> abap_true
+       AND /eacm/cl_posting_run_lock=>is_held( 'MTE' ) = abap_false.
+      APPEND VALUE #( type = 'E'
+        message_text = 'Contabilizzazione delle maturate non avviata. L''elaborazione definitiva deve essere eseguita dal job previsto. Contattare l''assistenza.' ) TO rt_result.
+      RETURN.
+    ENDIF.
     IF validate(
          EXPORTING is_selection = is_selection
          CHANGING  ct_result    = rt_result ) = abap_false.
@@ -1359,11 +1368,17 @@ CLASS /EACM/CL_MTE_POSTING IMPLEMENTATION.
       vtweg = is_source-vtweg zclpr = is_source-zclpr
       vbeln = is_source-vbeln posnr = is_source-posnr
       zcdaz = is_source-zcdaz zidag = is_source-zidag
-      zidfs = is_source-zidfs zamcf = is_source-zamcf ).
+      zidfs = is_source-zidfs zamcf = is_source-zamcf
+      zidrg = is_source-zidrg ).
   ENDMETHOD.
 
 
   METHOD run_direct.
+    IF /eacm/cl_posting_run_lock=>is_held( 'MTE' ) = abap_false.
+      APPEND VALUE #( type = 'E'
+        message_text = 'Contabilizzazione delle maturate non avviata. L''elaborazione definitiva deve essere eseguita dal job previsto. Contattare l''assistenza.' ) TO rt_result.
+      RETURN.
+    ENDIF.
     DATA lt_status TYPE tt_job_status.
     DATA lv_count TYPE i.
 
@@ -1710,6 +1725,7 @@ CLASS /EACM/CL_MTE_POSTING IMPLEMENTATION.
           AND zidag = @ls_key-zidag
           AND zidfs = @ls_key-zidfs
           AND zamcf = @ls_key-zamcf
+          AND zidrg = @ls_key-zidrg
         ORDER BY bukrs
         INTO @DATA(ls_source)
         UP TO 1 ROWS.
@@ -1854,6 +1870,7 @@ CLASS /EACM/CL_MTE_POSTING IMPLEMENTATION.
           AND zidag = @ls_key-zidag
           AND zidfs = @ls_key-zidfs
           AND zamcf = @ls_key-zamcf
+          AND zidrg = @ls_key-zidrg
           "ignoro i record "orfani"
           AND job_uuid IN ( SELECT job_uuid FROM /eacm/job_mte )
          INTO @lv_existing_job_uuid.
@@ -2010,6 +2027,11 @@ CLASS /EACM/CL_MTE_POSTING IMPLEMENTATION.
 
 
   METHOD process_status.
+    IF /eacm/cl_posting_run_lock=>is_held( 'MTE' ) = abap_false.
+      APPEND VALUE #( type = 'E'
+        message_text = 'Contabilizzazione delle maturate non avviata. L''elaborazione definitiva deve essere eseguita dal job previsto. Contattare l''assistenza.' ) TO rt_result.
+      RETURN.
+    ENDIF.
     IF is_status-status = 'C'.
       RETURN.
     ENDIF.
@@ -2202,6 +2224,7 @@ CLASS /EACM/CL_MTE_POSTING IMPLEMENTATION.
           AND zidag = @ls_source_status-zidag
           AND zidfs = @ls_source_status-zidfs
           AND zamcf = @ls_source_status-zamcf
+          AND zidrg = @ls_source_status-zidrg
         INTO @DATA(lv_existing_job_uuid).
 
       IF sy-subrc = 0.
