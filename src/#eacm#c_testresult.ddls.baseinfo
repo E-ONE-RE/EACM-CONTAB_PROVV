@@ -3,6 +3,8 @@
 {
 "FROM":
 [
+"/EACM/ASYNC_PAR",
+"/EACM/ASYNC_REQ",
 "/EACM/TEST_JOB",
 "/EACM/TEST_MSG"
 ],

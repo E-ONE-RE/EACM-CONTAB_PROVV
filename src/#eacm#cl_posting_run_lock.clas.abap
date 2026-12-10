@@ -1,7 +1,7 @@
 CLASS /eacm/cl_posting_run_lock DEFINITION
   PUBLIC FINAL CREATE PUBLIC.
   PUBLIC SECTION.
-    TYPES ty_process TYPE c LENGTH 3.
+    TYPES ty_process TYPE c LENGTH 10.
     METHODS constructor IMPORTING iv_process TYPE ty_process.
     METHODS acquire RETURNING VALUE(rv_acquired) TYPE abap_bool
       RAISING /eacm/cx_eacm_posting.
@@ -46,6 +46,12 @@ CLASS /eacm/cl_posting_run_lock IMPLEMENTATION.
       WHEN 'MDE'.
         lv_name = '/EACM/EMDE_JOB'.
         mv_table = '/EACM/JOB_MDE'.
+      WHEN 'FIRR'.
+        lv_name = '/EACM/EFIRR_JOB'.
+        mv_table = '/EACM/JOB_FIRR'.
+      WHEN 'FISC'.
+        lv_name = '/EACM/EFISC_JOB'.
+        mv_table = '/EACM/JOB_FISC'.
       WHEN OTHERS.
         RAISE EXCEPTION TYPE /eacm/cx_eacm_posting
           EXPORTING iv_text = |Processo di contabilizzazione non valido: { mv_process }.|.
@@ -89,4 +95,5 @@ CLASS /eacm/cl_posting_run_lock IMPLEMENTATION.
     CLEAR: mv_acquired, mo_lock.
   ENDMETHOD.
 ENDCLASS.
+
 

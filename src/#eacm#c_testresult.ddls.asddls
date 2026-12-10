@@ -1,5 +1,5 @@
 @AccessControl.authorizationCheck: #CHECK
-@EndUserText.label: 'Esiti test MDE/MTE'
+@EndUserText.label: 'Esiti test MTE/MDE/FIRR/FISC'
 @Metadata.ignorePropagatedAnnotations: true
 @UI.headerInfo: { typeName: 'Esito test', typeNamePlural: 'Esiti test',
   title: { type: #STANDARD, value: 'ProcessType' },
@@ -13,9 +13,16 @@
 ] }]
 define root view entity /EACM/C_TESTRESULT
   as select from /eacm/test_msg as Message
-    inner join /eacm/test_job as Job
+    left outer join /eacm/test_job as Job
       on  Job.process_type = Message.process_type
       and Job.request_uuid = Message.request_uuid
+    left outer join /eacm/async_req as Request
+      on  Request.process_id = Message.process_type
+      and Request.request_uuid = Message.request_uuid
+      and Request.operation = 'POST'
+      and Request.preview = 'X'
+    left outer join /eacm/async_par as RequestParam
+      on RequestParam.request_uuid = Request.request_uuid
 {
   @UI.facet: [{
     id: 'ResultDetails', purpose: #STANDARD, type: #IDENTIFICATION_REFERENCE,
@@ -39,7 +46,7 @@ define root view entity /EACM/C_TESTRESULT
   @UI.lineItem: [{ position: 10 }]
   @UI.selectionField: [{ position: 20 }]
   tstmp_to_dats(
-    cast( floor( Job.changed_at ) as abap.dec(15,0) ),
+    cast( floor( coalesce( Job.changed_at, Request.changed_at ) ) as abap.dec(15,0) ),
     abap_user_timezone( $session.user, $session.client, 'NULL' ),
     $session.client, 'NULL'
   ) as ExecutionDate,
@@ -48,7 +55,7 @@ define root view entity /EACM/C_TESTRESULT
   @UI.identification: [{ position: 30 }]
   @UI.lineItem: [{ position: 20 }]
   tstmp_to_tims(
-    cast( floor( Job.changed_at ) as abap.dec(15,0) ),
+    cast( floor( coalesce( Job.changed_at, Request.changed_at ) ) as abap.dec(15,0) ),
     abap_user_timezone( $session.user, $session.client, 'NULL' ),
     $session.client, 'NULL'
   ) as ExecutionTime,
@@ -89,8 +96,13 @@ define root view entity /EACM/C_TESTRESULT
     else '' end as abap_boolean ) as HasError,
 
   @UI.hidden: true
-  Job.changed_at as ResultTimestamp,
+  coalesce( Job.changed_at, Request.changed_at ) as ResultTimestamp,
   @UI.hidden: true
-  Job.bukrs as CompanyCode
+  coalesce( Job.bukrs, RequestParam.bukrs ) as CompanyCode
 }
-
+where
+     ( ( Message.process_type = 'MTE' or Message.process_type = 'MDE' )
+       and Job.request_uuid is not null )
+  or ( ( Message.process_type = 'FIRR' or Message.process_type = 'FISC' )
+       and Request.request_uuid is not null
+       and RequestParam.request_uuid is not null )
